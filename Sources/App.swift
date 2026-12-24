@@ -47,7 +47,9 @@ struct RootView: View {
     @State private var notice: String?
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get: { tab }, set: { new in
+            if new == tab { TabHome.show() } else { tab = new }
+        })) {
             page { MusicHome() }
                 .tabItem { Label("Música", systemImage: "music.note") }.tag(0).accentColor(Theme.music)
             page { ClipsHome() }
@@ -80,6 +82,31 @@ struct RootView: View {
             MiniPlayer()
         }
         .inkBackground()
+    }
+}
+
+/// Pulsar la pestaña en la que ya estás: vuelve a su inicio o, si ya estás ahí, sube arriba del todo.
+enum TabHome {
+    static func show() {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard let root = (windows.first(where: \.isKeyWindow) ?? windows.first)?.rootViewController,
+              let tabs = first(UITabBarController.self, in: root),
+              let nav = tabs.selectedViewController.flatMap({ first(UINavigationController.self, in: $0) }) else { return }
+        if nav.viewControllers.count > 1 {
+            nav.popToRootViewController(animated: true)
+        } else if let scroll = nav.topViewController.flatMap({ scrollView(in: $0.view) }) {
+            scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: true)
+        }
+    }
+
+    private static func first<T: UIViewController>(_ type: T.Type, in controller: UIViewController) -> T? {
+        if let found = controller as? T { return found }
+        return controller.children.lazy.compactMap { first(type, in: $0) }.first
+    }
+
+    private static func scrollView(in view: UIView) -> UIScrollView? {
+        if let scroll = view as? UIScrollView { return scroll }
+        return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
     }
 }
 

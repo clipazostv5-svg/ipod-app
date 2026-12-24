@@ -14,8 +14,8 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "0.3"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "0.4"
+        CURRENT_PROJECT_VERSION: "4"
     info:
       path: build/Info.plist
       properties:
@@ -37,3 +37,17 @@ targets:
           - CFBundleTypeName: Copia de LongRoam
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.json]
+  Toques:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [pruebas/toques]
+    dependencies: [{ target: IpodApp }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.miipod.toques
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  IpodApp:
+    build: { targets: { IpodApp: all, Toques: [test] } }
+    test: { targets: [Toques] }
