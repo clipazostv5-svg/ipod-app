@@ -102,6 +102,7 @@ struct Preview: View {
             case "traer": NavigationView { SongList(title: sync.status, songs: nil) }.navigationViewStyle(.stack)
             case "viaje": RootView(tab: 2)
             case "canal": ChannelPreview()
+            case "hoy": TodayPreview()
             default: RootView()
             }
         }
@@ -109,7 +110,7 @@ struct Preview: View {
             await library.rescan()
             for _ in 0..<20 where library.songs.isEmpty { try? await Task.sleep(nanoseconds: 200_000_000) }
             if screen == "traer" { await sync.run(library: library); return }
-            if screen != "videos" && screen != "viaje" && screen != "canal", !library.songs.isEmpty { player.play(library.songs, at: 0) }
+            if screen != "videos" && screen != "viaje" && screen != "canal" && screen != "hoy", !library.songs.isEmpty { player.play(library.songs, at: 0) }
         }
     }
 }

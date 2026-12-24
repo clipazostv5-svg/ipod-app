@@ -175,8 +175,8 @@ struct FolderTile: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             folder.gradient
-            Image(systemName: folder.icon).font(.system(size: 50)).foregroundColor(.white.opacity(0.16))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(8)
+            Image(systemName: folder.icon).font(.system(size: 28)).foregroundColor(.white.opacity(0.35))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(12)
             VStack(alignment: .leading, spacing: 1) {
                 Text(folder.title).font(.subheadline.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
                 Text(count == 0 ? "Vacía" : count == 1 ? "1 canción" : "\(count) canciones").font(.caption).opacity(0.8)

@@ -66,7 +66,13 @@ struct Panel: Decodable {
     }
 }
 
-private func number(_ n: Int?) -> String { n.map { NumberFormatter.localizedString(from: NSNumber(value: $0), number: .decimal) } ?? "–" }
+private let decimal: NumberFormatter = {
+    let f = NumberFormatter()
+    f.locale = Locale(identifier: "es_ES")
+    f.numberStyle = .decimal
+    return f
+}()
+private func number(_ n: Int?) -> String { n.flatMap { decimal.string(from: NSNumber(value: $0)) } ?? "–" }
 
 private func dayName(_ iso: String, short: Bool = false) -> String {
     let read = DateFormatter()
@@ -307,7 +313,7 @@ struct WeekCard: View {
         let comparable = panel.canales.allSatisfy { $0.week_views == nil || $0.prev_views != nil }
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(number(panel.total(\.week_views))).font(.system(size: 40, weight: .bold, design: .rounded))
+                Text(number(panel.total(\.week_views))).font(.system(size: 40, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
                 Text("visitas\nde esta semana").font(.caption).foregroundColor(Theme.soft).fixedSize()
                 Spacer(minLength: 0)
                 if comparable { Trend(now: panel.total(\.week_views), before: panel.total(\.prev_views)) }
@@ -433,7 +439,7 @@ struct ChannelView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(number(channel.week_views)).font(.system(size: 40, weight: .bold, design: .rounded))
+                        Text(number(channel.week_views)).font(.system(size: 40, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
                         Text("visitas\nde esta semana").font(.caption).foregroundColor(Theme.soft).fixedSize()
                         Spacer(minLength: 0)
                         Trend(now: channel.week_views, before: channel.prev_views)
@@ -506,6 +512,17 @@ struct DeskPanel: View {
 }
 
 #if DEBUG
+struct TodayPreview: View {
+    @StateObject private var studio = Studio()
+    var body: some View {
+        VStack(alignment: .leading) {
+            if let panel = studio.panel { TodayStrip(panel: panel); Ranking(panel: panel, videos: panel.videos).card() }
+            Spacer()
+        }
+        .padding(14).inkBackground().task { await studio.load() }
+    }
+}
+
 struct ChannelPreview: View {
     @StateObject private var studio = Studio()
     var body: some View {
