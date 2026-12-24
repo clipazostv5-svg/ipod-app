@@ -178,7 +178,7 @@ struct WheelView: View {
         let item = level.items.indices.contains(level.selected) ? level.items[level.selected] : nil
         if let folder = item?.folder {
             ZStack { folder.gradient; Image(systemName: folder.icon).font(.system(size: 46)).foregroundColor(.white.opacity(0.85)) }
-        } else if let song = item?.song {
+        } else if let song = item?.title == "Sonando" ? player.current : item?.song {
             FillCover(song: song).id(song.id)
         } else {
             ZStack {
