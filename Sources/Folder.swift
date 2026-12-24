@@ -99,5 +99,5 @@ enum Folder: String, CaseIterable, Codable, Identifiable {
                                        "tame impala", "the libertines", "kings of leon", "yeah yeah yeahs", "phoenix", "mgmt", "foals", "the kooks",
                                        "two door cinema club", "albert hammond jr", "the hives", "bloc party", "the growlers", "mac demarco", "joy division",
                                        "the smiths", "radiohead", "fontaines d c", "cage the elephant", "the black keys", "wallows", "suki waterhouse", "bloc party"]
-    private static let englishArtists = ["lana del rey", "olivia rodrigo", "passenger", "nicki minaj", "alexandra stan", "bee gees", "sia", "p nk", "apparat"]
+    private static let englishArtists = ["daft punk", "lana del rey", "olivia rodrigo", "passenger", "nicki minaj", "alexandra stan", "bee gees", "sia", "p nk", "apparat"]
 }

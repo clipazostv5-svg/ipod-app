@@ -68,11 +68,11 @@ def main(origen, destino, arreglos):
     destino.mkdir(parents=True, exist_ok=True)
     vistos, sin_foto = set(), []
     for f in sorted(p for p in origen.rglob("*") if p.suffix.lower() in AUDIO):
-        clave = re.sub(r"\s*\(\d{1,2}\)$", "", f.stem)
+        clave = " ".join(re.sub(r"\s*\(\d{1,2}\)$", "", unicodedata.normalize("NFKC", f.stem)).split())
         if clave in arreglos and arreglos[clave] is None:
             print("SALTADA ", f.name)
             continue
-        artista, titulo, *disco = arreglos.get(clave) or limpio(f.stem)
+        artista, titulo, *disco = arreglos.get(clave) or limpio(clave)
         if llano(artista + titulo) in vistos:
             print("REPETIDA", f.name)
             continue
