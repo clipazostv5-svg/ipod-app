@@ -219,7 +219,7 @@ struct Trend: View {
         if let now = now, let before = before, before > 0 {
             let change = Int((Double(now - before) / Double(before) * 100).rounded())
             Label("\(abs(change)) %", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
-                .font(.footnote.weight(.bold)).padding(.horizontal, 8).padding(.vertical, 4)
+                .font(.footnote.weight(.bold)).lineLimit(1).fixedSize().padding(.horizontal, 8).padding(.vertical, 4)
                 .background(Color.white.opacity(0.1)).clipShape(Capsule())
                 .accessibilityLabel(change >= 0 ? "Sube un \(change) por ciento" : "Baja un \(-change) por ciento")
         }
