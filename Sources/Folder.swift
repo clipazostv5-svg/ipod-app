@@ -62,12 +62,12 @@ enum Folder: String, CaseIterable, Codable, Identifiable {
         if raw.lowercased().contains(where: { "ñ¿¡".contains($0) }) { return true }
         let es = count(["el", "los", "las", "un", "una", "mi", "tu", "que", "por", "para", "como", "sin", "del", "yo", "quiero", "cuando", "vida",
                         "amor", "noche", "corazon", "calle", "mas", "donde", "siempre", "nunca", "la", "de", "en", "y", "se"], text)
-        return es > count(english, text)
+        return es > count(englishWords, text)
     }
 
-    private static func isEnglish(_ text: String) -> Bool { count(english, text) > 0 }
+    private static func isEnglish(_ text: String) -> Bool { count(englishWords, text) > 0 }
 
-    private static let english: Set<String> = ["the", "you", "your", "my", "of", "and", "to", "in", "it", "i", "love", "is", "on", "for", "with",
+    private static let englishWords: Set<String> = ["the", "you", "your", "my", "of", "and", "to", "in", "it", "i", "love", "is", "on", "for", "with",
                                                "this", "that", "dont", "don", "are", "all", "like", "go", "out", "up", "down", "girl", "night", "we"]
     private static let mixArtists = ["sargentodmt", "sitos brothers", "hoxy", "los ruinas", "el bobe", "monykillaa", "dj ogalla"]
     private static let spanishArtists = [

@@ -1,10 +1,13 @@
-"""PC de mentira para probar la app en el simulador: dos canciones y un canal inventado."""
+"""PC de mentira para probar la app en el simulador: dos canciones y tres canales inventados."""
 import io
 import json
+import struct
 import sys
 import tempfile
 import threading
 import wave
+import zlib
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -12,29 +15,41 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 import servidor
 from clipazos import Clipazos
 
-CLIP = Path(__file__).with_name("clip.mp4").read_bytes()
-CANAL = {"id": "x", "name": "Canal de prueba", "online": True, "paused": False, "running": True, "step": "Montando un vídeo",
-         "week_views": 516, "review": 2, "queue": 1, "borradores": 3, "errors": 0}
-VIDEOS = [{"cid": "x", "channel": "Canal de prueba", "id": f"ai:{i}", "status": "review", "title": f"Vídeo de prueba {i}", "caption": "Una descripción",
-           "duration": 2.0, "when": "2026-12-25T12:00:00+00:00", "video": "/api/hub/file/x/clip.mp4", "thumb": "/api/hub/file/x/clip.jpg"} for i in (1, 2)]
+HOY = datetime.now(timezone.utc)
+VISITAS = {"a": [171, 206, None, 40, 131, 300, 80, 0, 95, 410, 220, 60, 150, 131], "b": [500, 222, 849, None, None, 120, 340, 90, 60, 700, None, 231, 180, 74],
+           "c": [None] * 14}
+
+
+def canal(i, nombre, **mas):
+    dias = [(HOY.astimezone().date() - timedelta(days=13 - n)).isoformat() for n in range(14)]
+    visitas = {d: v for d, v in zip(dias, VISITAS[i]) if v is not None}
+    semana = sum(v or 0 for v in VISITAS[i][-7:]) if visitas else None
+    return {"id": i, "name": nombre, "online": True, "paused": False, "running": False, "step": "", "week_views": semana, "prev_views": 900 if visitas else None,
+            "week_videos": 9, "yt_subs": 19, "tt_followers": 4, "review": 2, "programados": 3, "errors": 0, "per_day": visitas,
+            "best": {"t": "El vídeo inventado que más ha gustado", "s": 1481} if visitas else None, **mas}
+
+
+CANALES = [canal("a", "Canal de prueba", running=True, step="Montando un vídeo"), canal("b", "Otro canal inventado"), canal("c", "Canal parado", online=False, paused=True)]
+VIDEOS = [{"cid": "ab"[n % 2], "id": str(n), "title": f"Vídeo de prueba con un título algo largo número {n}", "when": (HOY + timedelta(hours=h)).isoformat(),
+           "yt_views": yt, "tt_views": tt, "thumb": f"/api/hub/file/a/{n}.png"} for n, (h, yt, tt) in enumerate(((20, None, None), (0, 111, 20), (0, 74, None), (0, None, None), (-24, 231, None), (-48, 40, 3)))]
+
+
+def png(n):
+    fila = bytes([0]) + bytes((60 + 30 * n, 60, 200 - 25 * n)) * 9
+    trozo = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return b"\x89PNG\r\n\x1a\n" + trozo(b"IHDR", struct.pack(">IIBBBBB", 9, 16, 8, 2, 0, 0, 0)) + trozo(b"IDAT", zlib.compress(fila * 16)) + trozo(b"IEND", b"")
 
 
 class Falso(BaseHTTPRequestHandler):
     def do_GET(self):
-        cab, estado = {}, 200
         if self.path == "/api/hub":
-            d = json.dumps([CANAL]).encode()
+            d = json.dumps(CANALES).encode()
         elif self.path.startswith("/api/hub/videos"):
             d = json.dumps(VIDEOS).encode()
         else:
-            d, cab = CLIP, {"Content-Type": "video/mp4", "Accept-Ranges": "bytes"}
-            if r := self.headers.get("Range"):
-                a, b = r.removeprefix("bytes=").split("-")
-                a, b = int(a), min(int(b or len(CLIP)), len(CLIP) - 1)
-                d, estado, cab["Content-Range"] = CLIP[a:b + 1], 206, f"bytes {a}-{b}/{len(CLIP)}"
-        self.send_response(estado)
-        for k, v in {**cab, "Content-Length": str(len(d))}.items():
-            self.send_header(k, v)
+            d = png(int(Path(self.path).stem))
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(d)))
         self.end_headers()
         self.wfile.write(d)
 

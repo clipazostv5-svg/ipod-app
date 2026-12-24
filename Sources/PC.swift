@@ -36,12 +36,6 @@ enum PC {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    static func post(_ path: String, _ body: [String: Any]) async throws {
-        let r = try request(path, method: "POST", body: try JSONSerialization.data(withJSONObject: body))
-        let (data, response) = try await send(r)
-        try check(response, data)
-    }
-
     static func check(_ response: URLResponse, _ data: Data = Data()) throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 200 { return }

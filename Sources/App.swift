@@ -51,7 +51,7 @@ struct RootView: View {
             page { MusicHome() }
                 .tabItem { Label("Música", systemImage: "music.note") }.tag(0).accentColor(Theme.music)
             page { ClipsHome() }
-                .tabItem { Label("Vídeos", systemImage: "play.rectangle.on.rectangle") }.tag(1).accentColor(Theme.video)
+                .tabItem { Label("Clipazos", systemImage: "chart.bar.fill") }.tag(1).accentColor(Theme.video)
             page { TripHome() }
                 .tabItem { Label("Viaje", systemImage: "map") }.tag(2).accentColor(Theme.trip)
         }
@@ -90,7 +90,6 @@ struct Preview: View {
     @EnvironmentObject var player: Player
     let screen: String
     @StateObject private var sync = Sync()
-    @State private var clips: [Clip] = []
 
     var body: some View {
         Group {
@@ -100,18 +99,17 @@ struct Preview: View {
             case "letra": NowPlaying().onAppear { UserDefaults.standard.set(true, forKey: "showLyrics") }
             case "carpeta": NavigationView { SongList(title: "Makina", songs: nil, folder: .makina) }.navigationViewStyle(.stack)
             case "videos": RootView(tab: 1)
-            case "revisar": Reviewer(kind: .review, clips: clips, index: 0).id(clips.count)
             case "traer": NavigationView { SongList(title: sync.status, songs: nil) }.navigationViewStyle(.stack)
             case "viaje": RootView(tab: 2)
+            case "canal": ChannelPreview()
             default: RootView()
             }
         }
         .task {
             await library.rescan()
             for _ in 0..<20 where library.songs.isEmpty { try? await Task.sleep(nanoseconds: 200_000_000) }
-            if screen == "revisar" { clips = (try? await PC.get("/clipazos/revisar")) ?? []; return }
             if screen == "traer" { await sync.run(library: library); return }
-            if screen != "videos" && screen != "viaje", !library.songs.isEmpty { player.play(library.songs, at: 0) }
+            if screen != "videos" && screen != "viaje" && screen != "canal", !library.songs.isEmpty { player.play(library.songs, at: 0) }
         }
     }
 }

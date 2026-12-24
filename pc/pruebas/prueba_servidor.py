@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -16,25 +17,20 @@ import servidor
 from clipazos import Clipazos
 from musica import Musica, mirar, por_nombre
 
-recibido = []
+AHORA = datetime.now(timezone.utc)
 
 
 class Falso(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/hub":
-            d = json.dumps([{"id": "x", "name": "X", "review": 1, "ajustes": "privado"}]).encode()
+            d = json.dumps([{"id": "x", "name": "X", "review": 1, "ajustes": "privado", "best": {"t": "B", "s": 0},
+                             "per_day": {datetime.now().date().isoformat(): 7}}]).encode()
         elif self.path.startswith("/api/hub/videos"):
-            d = json.dumps([{"cid": "x", "id": "ai:1", "title": "T", "video": "/api/hub/file/x/ñ 1.mp4", "thumb": "/api/hub/file/x/1.jpg"}]).encode()
+            d = json.dumps([{"cid": "x", "id": str(h), "title": "T", "when": (AHORA + timedelta(hours=h)).isoformat(), "yt_views": yt, "tt_views": None,
+                             "video": "/api/hub/file/x/1.mp4", "thumb": "/api/hub/file/x/ñ 1.jpg"} for h, yt in ((48, None), (24, None), (0, 5), (-24, None), (-999, 9))]).encode()
         else:
             d = b"0123456789"
-            if self.headers.get("Range") == "bytes=2-4":
-                self.send_response(206); self.send_header("Content-Range", "bytes 2-4/10"); d = d[2:5]
-                self.send_header("Content-Length", "3"); self.end_headers(); return self.wfile.write(d)
         self.send_response(200); self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d)
-
-    def do_POST(self):
-        recibido.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
-        self.send_response(200); self.send_header("Content-Length", "11"); self.end_headers(); self.wfile.write(b'{"ok":true}')
 
     def log_message(self, *a): pass
 
@@ -71,13 +67,13 @@ with tempfile.TemporaryDirectory() as t:
     (t / "canales.json").write_text(json.dumps([{"id": "x", "port": falso.server_port}]))
     s = servidor.crear(m, Clipazos(t, "abc"), "abc", "127.0.0.1", 0); threading.Thread(target=s.serve_forever, daemon=True).start()
 
-    def pide(met, ruta, cuerpo=None, clave=None, hora=None, **cab):
+    def pide(met, ruta, clave=None, hora=None):
         c = http.client.HTTPConnection("127.0.0.1", s.server_port, timeout=10)
-        d = json.dumps(cuerpo).encode() if cuerpo is not None else b""
+        cab = {}
         if clave:
             hora = hora or f"{int(time.time())}.{uuid.uuid4()}"
-            cab |= {"X-Hora": hora, "X-Firma": servidor.firma(clave, met, ruta, hora, d)}
-        c.request(met, ruta, d or None, cab); r = c.getresponse(); d = r.read(); c.close()
+            cab = {"X-Hora": hora, "X-Firma": servidor.firma(clave, met, ruta, hora, b"")}
+        c.request(met, ruta, headers=cab); r = c.getresponse(); d = r.read(); c.close()
         return r.status, d
     ok = {"clave": "abc"}
     st, d = pide("GET", "/canciones", **ok); lista = json.loads(d)["canciones"]
@@ -90,17 +86,17 @@ with tempfile.TemporaryDirectory() as t:
     fija = f"{int(time.time())}.x"
     assert [pide("GET", "/canciones", clave="abc", hora=fija)[0] for _ in range(2)] == [200, 403], "se puede repetir"
     assert pide("GET", "/canciones", clave="abc", hora=f"{int(time.time()) - 500}.x")[0] == 403, "no caduca"
-    assert json.loads(pide("GET", "/clipazos/resumen", **ok)[1])[0].get("ajustes") is None
-    v = json.loads(pide("GET", "/clipazos/revisar", **ok)[1])[0]
-    assert pide("GET", v["video"], Range="bytes=2-4") == (206, b"234")
-    assert pide("GET", v["video"][:-1] + "z")[0] == 403 and pide("GET", "/v/x/otro.mp4?f=")[0] == 403
-    assert pide("POST", "/clipazos/aprobar", {"cid": "x", "id": "ai:1"})[0] == 403 and not recibido
-    assert pide("POST", "/clipazos/aprobar", {"cid": "x", "id": "ai:1"}, **ok)[0] == 200
-    assert recibido == [("/api/estudio/aprobar", {"id": "ai:1"})]
-    for ruta, cuerpo in (("/clipazos/borrar", {"cid": "x", "id": "1"}), ("/clipazos/aprobar", {"cid": "no", "id": "1"}), ("/clipazos/tiktok", {"cid": "x", "id": "1"})):
-        assert pide("POST", ruta, cuerpo, **ok)[0] == 400
-    assert len(recibido) == 1
+    assert pide("GET", "/clipazos/panel")[0] == 403
+    p = json.loads(pide("GET", "/clipazos/panel", **ok)[1]); canal = p["canales"][0]
+    assert "ajustes" not in canal and canal["mejor"] == {"titulo": "B", "visitas": 0}
+    assert len(canal["dias"]) == 14 and canal["dias"][-1] == {"dia": p["hoy"], "visitas": 7} and canal["dias"][0]["visitas"] is None
+    assert [(v["id"], v["visitas"]) for v in p["videos"]] == [("0", 5), ("-24", None)], p["videos"]
+    assert [v["id"] for v in p["proximos"]] == ["24", "48"]
+    foto = p["videos"][0]["foto"]
+    assert pide("GET", foto) == (200, b"0123456789")
+    assert pide("GET", foto[:-1] + ("0" if foto[-1] != "0" else "1"))[0] == 403 and pide("GET", "/v/x/otro.mp4?f=")[0] == 403
+    assert pide("POST", "/clipazos/aprobar", **ok)[0] == 501, "el iPod solo mira"
     falso.shutdown(); falso.server_close()
-    assert pide("GET", "/clipazos/resumen", **ok)[0] == 503
+    assert pide("GET", "/clipazos/panel", **ok)[0] == 503
     s.shutdown(); s.server_close()
 print("TODO BIEN")

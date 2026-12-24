@@ -46,9 +46,9 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
         protocol_version = "HTTP/1.1"
         timeout = 60
 
-        def permitido(self, cuerpo=b""):
+        def permitido(self):
             hora, dada = self.headers.get("X-Hora", ""), self.headers.get("X-Firma", "")
-            buena = firma(clave, self.command, self.path, hora, cuerpo)
+            buena = firma(clave, self.command, self.path, hora, b"")
             fallo = "El código no es correcto"
             if hmac.compare_digest(dada.encode(), buena.encode()):
                 ahora = time.time()
@@ -73,7 +73,7 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
         def do_GET(self):
             try:
                 if self.path.startswith("/v/"):
-                    return self.video()
+                    return self.foto()
                 if not self.permitido():
                     return
                 if self.path == "/canciones":
@@ -84,33 +84,9 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
                     return self.cancion(self.path.removeprefix("/cancion/"))
                 if self.path.startswith("/letra/"):
                     return self.letra(self.path.removeprefix("/letra/"))
-                if self.path == "/clipazos/resumen":
-                    return self.json(200, clipazos.resumen())
-                if self.path in ("/clipazos/revisar", "/clipazos/programados", "/clipazos/borradores"):
-                    return self.json(200, clipazos.videos(self.path.rsplit("/", 1)[1]))
+                if self.path == "/clipazos/panel":
+                    return self.json(200, clipazos.panel())
                 self.json(404, {"detail": "No existe"})
-            except Apagado as e:
-                self.json(503, {"detail": str(e)})
-
-        def do_POST(self):
-            try:
-                largo = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                largo = -1
-            if not 0 < largo <= 4096:
-                self.close_connection = True
-                return self.json(400, {"detail": "Petición no válida"})
-            cuerpo = self.rfile.read(largo)
-            if not self.permitido(cuerpo):
-                return
-            try:
-                datos = json.loads(cuerpo)
-            except ValueError:
-                datos = None
-            if not isinstance(datos, dict) or not self.path.startswith("/clipazos/"):
-                return self.json(400, {"detail": "Petición no válida"})
-            try:
-                self.json(*clipazos.accion(self.path.removeprefix("/clipazos/"), datos))
             except Apagado as e:
                 self.json(503, {"detail": str(e)})
 
@@ -135,14 +111,13 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
             self.cabeceras(200, "text/plain; charset=utf-8", len(datos))
             self.enviar_bytes(datos)
 
-        def video(self):
-            par = clipazos.archivo(self.path, self.headers.get("Range"))
+        def foto(self):
+            par = clipazos.archivo(self.path)
             if not par:
                 return self.json(403, {"detail": "Enlace no válido"})
             con, r = par
             try:
-                extra = {k: r.headers[k] for k in ("Content-Range", "Accept-Ranges") if r.headers.get(k)}
-                self.cabeceras(r.status, r.headers.get("Content-Type", "application/octet-stream"), int(r.headers.get("Content-Length") or 0), extra)
+                self.cabeceras(r.status, r.headers.get("Content-Type", "application/octet-stream"), int(r.headers.get("Content-Length") or 0))
                 self.enviar(r)
             finally:
                 con.close()
@@ -153,9 +128,9 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
             except OSError:  # el iPod ha cortado (pasa al saltar de vídeo)
                 self.close_connection = True
 
-        def cabeceras(self, estado, tipo, largo, extra=None):
+        def cabeceras(self, estado, tipo, largo):
             self.send_response(estado)
-            for k, v in {"Content-Type": tipo, "Content-Length": str(largo), **(extra or {})}.items():
+            for k, v in {"Content-Type": tipo, "Content-Length": str(largo)}.items():
                 self.send_header(k, v)
             self.end_headers()
 

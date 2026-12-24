@@ -52,7 +52,7 @@ jobs:
           python3 pc/pruebas/viaje_demo.py "$DOC/demo.json"
           python3 pc/pruebas/pc_simulado.py > build/fotos/pc.txt 2>&1 &
           sleep 2
-          for p in musica carpeta rueda sonando letra videos viaje revisar traer; do
+          for p in musica carpeta rueda sonando letra videos canal viaje traer; do
             xcrun simctl terminate "$ID" com.miipod.musica || true
             xcrun simctl launch "$ID" com.miipod.musica -pantalla $p -viajeDemo demo.json -pcAddress 127.0.0.1:8020 -pcCode clave-de-prueba
             sleep 6
