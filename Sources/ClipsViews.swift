@@ -333,12 +333,14 @@ struct ClipsHome: View {
         let panel = whole.only(net)
         NetPicker(net: $net)
         WeekCard(panel: panel, net: net).panelCard()
-        if net == .all { NetTiles(panel: whole, net: $net) }
-        else {
-            HStack(spacing: 10) {
-                fans(net == .yt ? whole.total(\.yt_subs) : whole.total(\.tt_followers), net == .yt ? "suscriptores" : "seguidores")
-                fans(net == .yt ? whole.total(\.yt_views) : whole.total(\.tt_likes), net == .yt ? "visitas en total" : "me gusta en total")
+        if net == .all {
+            VStack(alignment: .leading, spacing: 8) {
+                NetTiles(panel: whole, net: $net)
+                Text("Suma de todos los canales. Toca una red para verla canal por canal.").font(.caption).foregroundColor(Theme.soft)
             }
+        }
+        else {
+            Totals(panel: whole, net: net).panelCard()
         }
         VStack(alignment: .leading, spacing: 10) {
             title("Hoy")
@@ -359,14 +361,6 @@ struct ClipsHome: View {
         }
     }
 
-    private func fans(_ value: Int?, _ word: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(number(value)).font(.title2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.6)
-            Text(word).font(.caption).foregroundColor(Theme.soft).lineLimit(1).minimumScaleFactor(0.8)
-        }
-        .panelCard().accessibilityElement(children: .combine)
-    }
-
     private func title(_ text: String) -> some View { Text(text).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader) }
 
     private func round(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
@@ -377,6 +371,49 @@ struct ClipsHome: View {
 private extension View {
     func panelCard() -> some View {
         padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.surface).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// Lo acumulado desde que existe cada canal, canal por canal y con la suma debajo.
+struct Totals: View {
+    let panel: Panel
+    let net: Net
+
+    private var big: KeyPath<Panel.Channel, Int?> { net == .yt ? \.yt_views : \.tt_likes }
+    private var fans: KeyPath<Panel.Channel, Int?> { net == .yt ? \.yt_subs : \.tt_followers }
+
+    var body: some View {
+        let known = panel.canales.filter { $0[keyPath: big] != nil || $0[keyPath: fans] != nil }.sorted { ($0[keyPath: big] ?? 0) > ($1[keyPath: big] ?? 0) }
+        let top = CGFloat(max(1, known.compactMap { $0[keyPath: big] }.max() ?? 1))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(net.title) desde el principio").font(.headline)
+            if known.isEmpty { Text("Clipazos aún no tiene datos de \(net.title).").font(.footnote).foregroundColor(Theme.soft) } else {
+                line(Text("Canal"), net == .yt ? "Visitas" : "Me gusta", net == .yt ? "Suscript." : "Seguid.").font(.caption).foregroundColor(Theme.soft)
+                ForEach(known) { c in
+                    VStack(alignment: .leading, spacing: 5) {
+                        line(Text(c.name), number(c[keyPath: big]), number(c[keyPath: fans])).font(.footnote.weight(.semibold))
+                        GeometryReader { g in
+                            RoundedRectangle(cornerRadius: 3).fill(panel.color(c.id)).frame(width: max(3, g.size.width * CGFloat(c[keyPath: big] ?? 0) / top))
+                        }
+                        .frame(height: 6).accessibilityHidden(true)
+                        if c.online != true { Text("Apagado: es el último dato guardado").font(.caption2).foregroundColor(Theme.soft) }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                Color.white.opacity(0.15).frame(height: 1)
+                line(Text("Total"), number(panel.total(big)), number(panel.total(fans))).font(.footnote.weight(.bold))
+                Text("Clipazos lo consulta en \(net.title) cada 10 minutos, con el PC y el canal encendidos.").font(.caption2).foregroundColor(Theme.soft)
+            }
+        }
+    }
+
+    private func line(_ name: Text, _ a: String, _ b: String) -> some View {
+        HStack(spacing: 8) {
+            name.lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            Text(a).monospacedDigit().lineLimit(1).frame(width: 62, alignment: .trailing)
+            Text(b).monospacedDigit().lineLimit(1).frame(width: 58, alignment: .trailing)
+        }
     }
 }
 

@@ -29,7 +29,7 @@ def canal(i, nombre, **mas):
             "best": {"t": "El vídeo inventado que más ha gustado", "s": 1481} if visitas else None, **mas}
 
 
-CANALES = [canal("a", "Canal de prueba", running=True, step="Montando un vídeo"), canal("b", "Otro canal inventado"), canal("c", "Canal parado", online=False, paused=True)]
+CANALES = [canal("a", "Canal de prueba", running=True, step="Montando un vídeo"), canal("b", "Otro canal inventado", yt_subs=1250, yt_views=11804, tt_followers=59, tt_likes=5069), canal("c", "Canal parado", online=False, paused=True)]
 VIDEOS = [{"cid": "ab"[n % 2], "id": str(n), "title": f"Vídeo de prueba con un título algo largo número {n}", "when": (HOY + timedelta(hours=h)).isoformat(),
            "yt_views": yt, "tt_views": tt, "thumb": f"/api/hub/file/a/{n}.png"} for n, (h, yt, tt) in enumerate(((20, None, None), (0, 111, 20), (0, 74, None), (0, None, None), (-24, 231, None), (-48, 40, 3)))]
 

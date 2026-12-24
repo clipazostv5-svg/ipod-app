@@ -40,6 +40,21 @@ final class Pestanas: XCTestCase {
         XCTAssertTrue(app.navigationBars["Artistas"].waitForExistence(timeout: 5))
     }
 
+    func testDeslizarQuitaLaBarra() {
+        let bar = app.descendants(matching: .any)["Barra de la canción"].firstMatch
+        for way in [CGVector(dx: 0.95, dy: 0.5), CGVector(dx: 0.3, dy: 2)] {
+            open(labelled("Artistas"))
+            open(labelled("Melendi"))
+            open(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Prueba")).firstMatch)
+            XCTAssertTrue(bar.waitForExistence(timeout: 5))
+            sleep(1)
+            XCTAssertTrue(bar.exists, "La barra desaparece sola")
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: way))
+            XCTAssertTrue(bar.waitForNonExistence(timeout: 5), "Deslizar no quita la barra")
+            tab("Música").tap()
+        }
+    }
+
     func testClipazosVuelveDesdeUnCanal() {
         tab("Clipazos").tap()
         XCTAssertTrue(app.staticTexts["Canales"].waitForExistence(timeout: 20))

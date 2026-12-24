@@ -413,6 +413,35 @@ struct AddView: View {
 struct MiniPlayer: View {
     @EnvironmentObject var player: Player
     @State private var open = false
+    @State private var drag = CGSize.zero
+
+    /// Deslizar a un lado o hacia abajo la quita; hacia arriba abre la canción.
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                let t = value.translation
+                drag = abs(t.width) > abs(t.height) ? CGSize(width: t.width, height: 0) : CGSize(width: 0, height: max(0, t.height))
+            }
+            .onEnded { value in
+                let t = value.translation, end = value.predictedEndTranslation
+                if abs(t.width) > abs(t.height), abs(t.width) > 90 || abs(end.width) > 220 { leave(CGSize(width: t.width > 0 ? 400 : -400, height: 0)) }
+                else if abs(t.height) >= abs(t.width), t.height > 30 { leave(CGSize(width: 0, height: 120)) }
+                else {
+                    if abs(t.height) > abs(t.width), t.height < -30 { open = true }
+                    withAnimation(.spring()) { drag = .zero }
+                }
+            }
+    }
+
+    private func leave(_ way: CGSize) {
+        let song = player.current?.id
+        withAnimation(.easeOut(duration: 0.2)) { drag = way }
+        Task {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if player.current?.id == song { player.close() }
+            drag = .zero
+        }
+    }
 
     var body: some View {
         if let song = player.current {
@@ -443,6 +472,10 @@ struct MiniPlayer: View {
             .padding(.horizontal, 8).padding(.vertical, 5)
             .contentShape(Rectangle())
             .onTapGesture { open = true }
+            .offset(drag).opacity(1 - Double(min(1, abs(drag.width) / 300 + drag.height / 120)))
+            .gesture(swipe)
+            .accessibilityElement(children: .contain).accessibilityIdentifier("Barra de la canción")
+            .accessibilityAction(named: "Quitar") { player.close() }
             .sheet(isPresented: $open) { NowPlaying().environmentObject(player).preferredColorScheme(.dark).foregroundColor(Theme.text) }
         }
     }

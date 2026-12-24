@@ -7,6 +7,9 @@ final class Rueda: XCTestCase {
     private func row(_ text: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch }
     private func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { wheel.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
 
+    /// La pantalla de la rueda acaba justo encima de ella; lo que quede más abajo no se ve.
+    private func onScreen(_ text: String) -> Bool { row(text).exists && row(text).frame.midY < wheel.frame.minY - 20 }
+
     override func setUp() {
         continueAfterFailure = false
         app.launchArguments = ["-wheelClick", "NO"]
@@ -21,9 +24,10 @@ final class Rueda: XCTestCase {
     }
 
     func testDeslizarConElDedo() {
-        XCTAssertFalse(row("Salir").exists && row("Salir").isHittable)
+        XCTAssertFalse(onScreen("Salir"))
         row("Artistas").press(forDuration: 0.05, thenDragTo: row("Sonando"))
-        XCTAssertTrue(row("Salir").waitForExistence(timeout: 3))
+        sleep(1)
+        XCTAssertTrue(onScreen("Salir"), "Con el dedo no se llega al final")
         row("Salir").tap()
         XCTAssertTrue(app.staticTexts["Tu música"].waitForExistence(timeout: 5))
     }

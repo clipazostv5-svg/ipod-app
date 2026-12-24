@@ -208,6 +208,13 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
         stop()
     }
 
+    /// Quita la canción y la cola: ya no queda nada sonando.
+    func close() {
+        countIfListened(finished: false)
+        sleep(minutes: nil)
+        stop()
+    }
+
     private func stop() {
         audio?.stop()
         audio = nil
