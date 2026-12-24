@@ -420,8 +420,8 @@ struct Totals: View {
         HStack(spacing: 8) {
             name.lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 0)
-            Text(a).monospacedDigit().lineLimit(1).frame(width: 62, alignment: .trailing)
-            Text(b).monospacedDigit().lineLimit(1).frame(width: 58, alignment: .trailing)
+            Text(a).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).frame(width: 62, alignment: .trailing)
+            Text(b).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).frame(width: 58, alignment: .trailing)
         }
     }
 }
