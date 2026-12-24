@@ -13,6 +13,7 @@ from pathlib import Path
 DIRECTOS = {".mp3", ".m4a", ".flac", ".wav", ".aif", ".aiff", ".aac", ".caf"}
 CON_ETIQUETAS = {".mp3", ".m4a", ".flac"}
 CONVERTIR = {".ogg", ".opus", ".wma", ".webm", ".mka", ".ape", ".wv"}
+CARPETAS = {"the strokes", "hard techno", "makina", "español + techno", "música española", "rap y urbano", "indie", "música inglesa"}  # las de la app
 PORTADAS = ("cover.jpg", "folder.jpg", "portada.jpg", "cover.png", "folder.png", "portada.png")
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -42,7 +43,7 @@ def mirar(ruta):
 class Musica:
     def __init__(self, entrada: Path, cache: Path):
         self.entrada, self.cache = entrada, cache
-        self.listas, self.errores, self.pendientes = {}, {}, 0
+        self.listas, self.letras, self.errores, self.pendientes = {}, {}, {}, 0
         self._hechas = {}  # clave de versión -> archivo que se sirve
         entrada.mkdir(parents=True, exist_ok=True)
         cache.mkdir(parents=True, exist_ok=True)
@@ -59,7 +60,7 @@ class Musica:
 
     def repasar(self, espera=3):
         rutas = sorted(p for p in self.entrada.rglob("*") if p.is_file() and p.suffix.lower() in DIRECTOS | CONVERTIR)
-        nuevas, errores, usados, versiones = {}, {}, set(), set()
+        nuevas, letras, errores, usados, versiones = {}, {}, {}, set(), set()
         self.pendientes = len(rutas)
         for ruta in rutas:
             self.pendientes -= 1
@@ -88,7 +89,10 @@ class Musica:
                 nombre = f"{ruta.stem} ({clave[:6]}){final.suffix.lower()}"
             usados.add(nombre.lower())
             nuevas[clave] = (nombre, final, version)
-        self.listas, self.errores = nuevas, errores
+            letra = next((ruta.with_suffix(s) for s in (".lrc", ".txt") if ruta.with_suffix(s).is_file()), None)
+            if letra and 0 < (info := letra.stat()).st_size <= 200_000:
+                letras[clave] = (letra, f"{info.st_size}-{info.st_mtime_ns}")
+        self.listas, self.letras, self.errores = nuevas, letras, errores
         self._hechas = {v: f for v, f in self._hechas.items() if v in versiones}
         for f in self.cache.glob("*"):  # copias de canciones que ya no están (la carpeta es solo nuestra)
             if f.is_file() and f.stem.split(".")[0] not in versiones:
@@ -106,6 +110,9 @@ class Musica:
             poner["title"] = titulo
         if not etiquetas.get("artist") and artista:
             poner["artist"] = artista
+        grupo = ruta.relative_to(self.entrada).parts[0]
+        if not etiquetas.get("genre") and grupo.lower() in CARPETAS:
+            poner["genre"] = grupo
         convertir = ext in CONVERTIR
         foto = portada if portada and not tiene_foto and (convertir or ext in CON_ETIQUETAS) else None
         if not convertir and (ext not in CON_ETIQUETAS or not (poner or foto)):
@@ -123,7 +130,7 @@ class Musica:
         orden += ["-c:a", "aac", "-b:a", "256k"] if convertir else ["-c:a", "copy"]
         orden += ["-map_metadata", "0"]
         if convertir:  # ogg y opus guardan las etiquetas en la pista
-            for k in ("title", "artist", "album"):
+            for k in ("title", "artist", "album", "genre"):
                 if etiquetas.get(k):
                     poner[k] = etiquetas[k]
         for k, v in poner.items():

@@ -77,10 +77,13 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
                 if not self.permitido():
                     return
                 if self.path == "/canciones":
-                    lista = [{"id": i, "nombre": n, "bytes": r.stat().st_size, "version": v} for i, (n, r, v) in list(musica.listas.items()) if r.exists()]
+                    lista = [{"id": i, "nombre": n, "bytes": r.stat().st_size, "version": v,
+                              "letra": musica.letras.get(i, (None, None))[1]} for i, (n, r, v) in list(musica.listas.items()) if r.exists()]
                     return self.json(200, {"canciones": lista, "preparando": musica.pendientes, "errores": list(musica.errores.values())})
                 if self.path.startswith("/cancion/"):
                     return self.cancion(self.path.removeprefix("/cancion/"))
+                if self.path.startswith("/letra/"):
+                    return self.letra(self.path.removeprefix("/letra/"))
                 if self.path == "/clipazos/resumen":
                     return self.json(200, clipazos.resumen())
                 if self.path in ("/clipazos/revisar", "/clipazos/programados", "/clipazos/borradores"):
@@ -118,6 +121,19 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
             with encontrada[1].open("rb") as f:
                 self.cabeceras(200, "application/octet-stream", os.fstat(f.fileno()).st_size)
                 self.enviar(f)
+
+        def letra(self, clave_cancion):
+            try:
+                datos = musica.letras[clave_cancion][0].read_bytes()
+            except (KeyError, OSError):
+                return self.json(404, {"detail": "Esa letra ya no está"})
+            try:
+                texto = datos.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                texto = datos.decode("cp1252", "replace")
+            datos = texto.encode()
+            self.cabeceras(200, "text/plain; charset=utf-8", len(datos))
+            self.enviar_bytes(datos)
 
         def video(self):
             par = clipazos.archivo(self.path, self.headers.get("Range"))

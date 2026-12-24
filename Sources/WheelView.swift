@@ -11,7 +11,7 @@ struct WheelView: View {
     private enum Action { case page(Page), songs([Song], Int), sound, exit }
     private struct Item { let title: String; let detail: String; let action: Action }
     private indirect enum Page {
-        case root, playing, artists, lists
+        case root, playing, artists, lists, folders
         case songs(String, [Song])
 
         var title: String {
@@ -20,6 +20,7 @@ struct WheelView: View {
             case .playing: return "Sonando"
             case .artists: return "Artistas"
             case .lists: return "Listas"
+            case .folders: return "Carpetas"
             case .songs(let title, _): return title
             }
         }
@@ -141,12 +142,14 @@ struct WheelView: View {
         case .root:
             return [Item(title: "Sonando", detail: "", action: .page(.playing)),
                     Item(title: "Mezclar todo", detail: "", action: .songs(library.songs.shuffled(), 0)),
+                    Item(title: "Carpetas", detail: "", action: .page(.folders)),
                     list("Canciones", library.songs),
                     Item(title: "Artistas", detail: "\(library.artists.count)", action: .page(.artists)),
                     Item(title: "Listas", detail: "", action: .page(.lists)),
                     Item(title: "Clic de la rueda", detail: click ? "Sí" : "No", action: .sound),
                     Item(title: "Salir del modo rueda", detail: "", action: .exit)]
         case .playing: return []
+        case .folders: return Folder.allCases.compactMap { f in library.folders[f].map { list(f.title, $0) } }
         case .artists: return library.artists.map { list($0.name, $0.songs) }
         case .lists:
             return SmartList.allCases.map { list($0.title, library.songs(in: $0)) } + library.playlists.map { list($0.name, library.songs(in: $0)) }

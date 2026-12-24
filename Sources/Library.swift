@@ -9,8 +9,10 @@ struct Song: Identifiable, Codable, Hashable {
     var album: String
     var duration: Double
     var stamp: String?      // tamaño y fecha: si cambian, el archivo es otro
+    var genre: String?      // nil = leída por una versión antigua de la app
 
     var url: URL { Library.documents.appendingPathComponent(id) }
+    var guessed: Folder { Folder.guess(title: title, artist: artist, album: album, genre: genre ?? "") }
 }
 
 struct Stat: Codable {
@@ -51,7 +53,9 @@ final class Library: ObservableObject {
     nonisolated static let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     nonisolated static let formats: Set<String> = ["mp3", "m4a", "aac", "wav", "flac", "aif", "aiff", "caf"]
 
-    @Published private(set) var songs: [Song] = []
+    @Published private(set) var songs: [Song] = [] { didSet { sortFolders() } }
+    @Published private(set) var folders: [Folder: [Song]] = [:]
+    private var moved: [String: Folder] = [:]     // cambios hechos a mano: mandan sobre los automáticos
     @Published private(set) var playlists: [Playlist] = []
     @Published private(set) var stats: [String: Stat] = [:]
 
@@ -62,7 +66,9 @@ final class Library: ObservableObject {
     init() {
         folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        moved = load("moved.json") ?? [:]
         songs = load("songs.json") ?? []
+        sortFolders()       // didSet no salta dentro de init
         playlists = load("playlists.json") ?? []
         stats = load("stats.json") ?? [:]
     }
@@ -95,7 +101,7 @@ final class Library: ObservableObject {
                 let info = try? FileManager.default.attributesOfItem(atPath: documents.appendingPathComponent(path).path)
                 let date = (info?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
                 let stamp = "\((info?[.size] as? NSNumber)?.int64Value ?? 0)-\(Int(date))"
-                if let song = known[path], song.stamp == stamp { return song }
+                if let song = known[path], song.stamp == stamp, song.genre != nil { return song }
                 return read(path, stamp)
             }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -109,12 +115,48 @@ final class Library: ObservableObject {
         }
         let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         let seconds = CMTimeGetSeconds(asset.duration)
+        let kinds: [AVMetadataIdentifier] = [.iTunesMetadataUserGenre, .iTunesMetadataPredefinedGenre, .id3MetadataContentType, .quickTimeMetadataGenre]
+        let genre = kinds.lazy.compactMap { AVMetadataItem.metadataItems(from: asset.metadata, filteredByIdentifier: $0).first?.stringValue }.first
+        // Sin etiquetas, el nombre suele ser «Artista - Título».
+        let parts = name.components(separatedBy: " - ")
+        let split = text(.commonIdentifierTitle) == nil && text(.commonIdentifierArtist) == nil && parts.count > 1
         return Song(id: path,
-                    title: text(.commonIdentifierTitle) ?? name,
-                    artist: text(.commonIdentifierArtist) ?? "Artista desconocido",
+                    title: text(.commonIdentifierTitle) ?? (split ? parts.dropFirst().joined(separator: " - ") : name),
+                    artist: text(.commonIdentifierArtist) ?? (split ? parts[0] : "Artista desconocido"),
                     album: text(.commonIdentifierAlbumName) ?? "",
                     duration: seconds.isFinite ? seconds : 0,
-                    stamp: stamp)
+                    stamp: stamp,
+                    genre: genre ?? "")
+    }
+
+    // MARK: Carpetas automáticas
+
+    private func sortFolders() { folders = Dictionary(grouping: songs) { moved[$0.id] ?? $0.guessed } }
+
+    func move(_ song: Song, to folder: Folder) {
+        moved[song.id] = folder
+        save(moved, "moved.json")
+        sortFolders()
+    }
+
+    // MARK: Letras
+
+    nonisolated private static func lyricsFile(_ song: Song) -> URL { song.url.deletingPathExtension().appendingPathExtension("lrc") }
+
+    /// La del archivo .lrc que acompaña a la canción o, si no hay, la que lleva dentro.
+    nonisolated static func lyrics(for song: Song) async -> String? {
+        await Task.detached { () -> String? in
+            if let text = try? String(contentsOf: lyricsFile(song), encoding: .utf8), !text.isEmpty { return text }
+            let text = AVURLAsset(url: song.url).lyrics ?? ""
+            return text.isEmpty ? nil : text
+        }.value
+    }
+
+    nonisolated static func saveLyrics(_ text: String, for song: Song) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty { try? FileManager.default.removeItem(at: lyricsFile(song)) } else {
+            try? clean.write(to: lyricsFile(song), atomically: true, encoding: .utf8)
+        }
     }
 
     // MARK: Listas automáticas
@@ -180,6 +222,9 @@ final class Library: ObservableObject {
 
     func delete(_ song: Song) {
         do { try FileManager.default.removeItem(at: song.url) } catch { return }
+        Library.saveLyrics("", for: song)
+        moved[song.id] = nil
+        save(moved, "moved.json")
         songs.removeAll { $0.id == song.id }
         for i in playlists.indices { playlists[i].songs.removeAll { $0 == song.id } }
         stats[song.id] = nil

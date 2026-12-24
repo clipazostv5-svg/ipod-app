@@ -70,6 +70,7 @@ final class Sync: ObservableObject {
             let nombre: String
             let bytes: Int64
             let version: String
+            let letra: String?      // versión de la letra, si el PC la tiene
         }
         let canciones: [Item]
         let preparando: Int
@@ -80,6 +81,7 @@ final class Sync: ObservableObject {
     private struct Local: Codable {
         let file: String
         let version: String
+        var letra: String?
     }
     private var known: [String: Local] {
         get { UserDefaults.standard.data(forKey: "synced").flatMap { try? JSONDecoder().decode([String: Local].self, from: $0) } ?? [:] }
@@ -117,6 +119,15 @@ final class Sync: ObservableObject {
                     try FileManager.default.moveItem(at: temp, to: url)
                 }
                 known[item.id] = Local(file: url.lastPathComponent, version: item.version)
+            }
+            for item in remote.canciones {
+                guard let letra = item.letra, var local = known[item.id], local.letra != letra else { continue }
+                let (data, response) = try await URLSession.shared.data(for: try PC.request("/letra/\(item.id)"))
+                try PC.check(response, data)
+                let song = Library.documents.appendingPathComponent(local.file)
+                try data.write(to: song.deletingPathExtension().appendingPathExtension("lrc"), options: .atomic)
+                local.letra = letra
+                known[item.id] = local
             }
             progress = 1
             status = missing.isEmpty ? "Ya lo tienes todo (\(remote.canciones.count) canciones)." : "Listo: \(missing.count) canciones nuevas."

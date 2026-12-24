@@ -50,6 +50,8 @@ with wave.open(b, "wb") as w:
 (t / "a").write_bytes(b.getvalue())
 Musica.listas = {"id1": ("Del PC.wav", t / "a", "v1"), "id2": ("Cancion de prueba 1.m4a", t / "a", "v1")}
 falso = ThreadingHTTPServer(("127.0.0.1", 0), Falso)
+(t / "letra").write_text("[00:01.00]Primera línea\n[00:03.00]Segunda línea", encoding="utf-8")
+Musica.letras = {"id1": (t / "letra", "l1")}
 threading.Thread(target=falso.serve_forever, daemon=True).start()
 (t / "canales.json").write_text(json.dumps([{"id": "x", "port": falso.server_port}]))
 servidor.crear(Musica, Clipazos(t, "clave-de-prueba"), "clave-de-prueba", "127.0.0.1", 8020).serve_forever()

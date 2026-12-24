@@ -96,7 +96,9 @@ struct Preview: View {
         Group {
             switch screen {
             case "rueda": WheelView()
-            case "sonando": NowPlaying()
+            case "sonando": NowPlaying().onAppear { UserDefaults.standard.set(false, forKey: "showLyrics") }
+            case "letra": NowPlaying().onAppear { UserDefaults.standard.set(true, forKey: "showLyrics") }
+            case "carpeta": NavigationView { SongList(title: "Makina", songs: nil, folder: .makina) }.navigationViewStyle(.stack)
             case "videos": RootView(tab: 1)
             case "revisar": Reviewer(kind: .review, clips: clips, index: 0).id(clips.count)
             case "traer": NavigationView { SongList(title: sync.status, songs: nil) }.navigationViewStyle(.stack)
