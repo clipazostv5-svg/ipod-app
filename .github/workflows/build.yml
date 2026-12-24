@@ -1,0 +1,29 @@
+name: Compilar IPA
+on:
+  push:
+    branches: [main]
+    paths: ["Sources/**", "Assets.xcassets/**", "project.yml", ".github/workflows/build.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: mkdir -p build && xcodegen generate
+      - name: Compilar sin firmar
+        run: |
+          set -o pipefail
+          xcodebuild -project IpodApp.xcodeproj -scheme IpodApp -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO build | tee build/log.txt | grep -E "error:|warning: .*Sources|BUILD" 
+      - name: Empaquetar
+        run: |
+          mkdir -p build/Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/IpodApp.app build/Payload/
+          cd build && zip -qry MiIpod.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: MiIpod, path: build/MiIpod.ipa, retention-days: 14 }

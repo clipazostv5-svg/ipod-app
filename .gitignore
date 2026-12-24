@@ -1,0 +1,5 @@
+build/
+*.ipa
+*.xcodeproj
+__pycache__/
+pc/codigo.txt
