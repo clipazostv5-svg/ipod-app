@@ -84,4 +84,7 @@ jobs:
           for n in "Melendi - Prueba" "The Strokes - Prueba"; do cp /tmp/a.m4a "$DOC/$n.m4a"; done
           python3 pc/pruebas/pc_simulado.py > /dev/null 2>&1 &
           xcodebuild test-without-building -project IpodApp.xcodeproj -scheme IpodApp -destination "id=$ID" -derivedDataPath build/t \
-            -parallel-testing-enabled NO | grep -E "error:|Test Case|passed|failed|TEST"
+            -parallel-testing-enabled NO | grep -E "error:|Test Case|passed|failed|TEST" | tee build/toques.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: toques, path: build/toques.txt, retention-days: 7 }

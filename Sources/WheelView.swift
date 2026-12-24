@@ -32,7 +32,7 @@ struct WheelView: View {
     @AppStorage("wheelFinish") private var finish = Finish.plata
     var openPlaying = false     // solo para las capturas
 
-    private enum Action { case page(Page), songs([Song], Int), sound, color, exit }
+    private enum Action { case page(Page), songs([Song], Int), shuffle, sound, color, exit }
     private struct Item { let title: String; let detail: String; let action: Action; var song: Song? = nil; var folder: Folder? = nil; var icon = "music.note" }
     private indirect enum Page {
         case root, playing, artists, lists, folders
@@ -54,7 +54,14 @@ struct WheelView: View {
     @State private var stack: [Level] = []
     @State private var forward = true
     @State private var battery = -1.0
+    @State private var view = Visible()
+    @State private var letter: String?
+    @State private var letterTask: Task<Void, Never>?
     private let tick = UISelectionFeedbackGenerator()
+
+    /// Qué trozo de la lista se ve. No es @Published: cambia a cada píxel y no debe redibujar nada.
+    private final class Visible { var top: CGFloat = 0; var height: CGFloat = 0 }
+    private var rowHeight: CGFloat { isSongs ? 44 : 38 }
 
     private var level: Level { stack.last ?? Level(page: .root, items: []) }
     private var isPlayingPage: Bool { if case .playing = level.page { return true } else { return false } }
@@ -78,7 +85,7 @@ struct WheelView: View {
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .padding(6).background(Color.black).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(finish.dark ? 0.12 : 0.5), lineWidth: 1))
-            Wheel(finish: finish, onStep: turn, onCenter: press, onZone: zone).frame(width: 244, height: 244)
+            Wheel(finish: finish, onStep: turn, onCenter: press, onZone: zone, onHold: hold).frame(width: 244, height: 244)
         }
         .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 16)
         .background(finish.body.ignoresSafeArea())
@@ -125,30 +132,50 @@ struct WheelView: View {
         HStack(spacing: 0) {
             rows
             if !isSongs {
-                art.frame(width: 128).frame(maxHeight: .infinity).clipped()
+                art.frame(width: 112).frame(maxHeight: .infinity).clipped()
                     .overlay(alignment: .leading) { LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .leading, endPoint: .trailing).frame(width: 8) }
                     .accessibilityHidden(true)
             }
         }
     }
 
+    /// Se mueve con la rueda o arrastrando con el dedo.
     private var rows: some View {
-        GeometryReader { geo in
-            let height: CGFloat = 34, count = level.items.count, fit = max(1, Int(geo.size.height / height))
-            let first = max(0, min(level.selected - fit / 2, count - fit))
-            ZStack(alignment: .topTrailing) {
-                VStack(spacing: 0) {
-                    ForEach(first..<min(first + fit, max(count, first)), id: \.self) { i in row(i).frame(height: height) }
-                    if count == 0 { Text("Vacío").foregroundColor(finish.soft).padding(.top, 40).frame(maxWidth: .infinity) }
-                    Spacer(minLength: 0)
+        let height = rowHeight, count = level.items.count
+        return GeometryReader { geo in
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(0..<count, id: \.self) { i in row(i).frame(height: height).id(i) }
+                        if count == 0 { Text("Vacío").foregroundColor(finish.soft).padding(.top, 40).frame(maxWidth: .infinity) }
+                    }
+                    .background(GeometryReader { inner in Color.clear.preference(key: Top.self, value: -inner.frame(in: .named("lista")).minY) })
                 }
-                if count > fit {
-                    let part = geo.size.height / CGFloat(count)
-                    Capsule().fill(finish.soft.opacity(0.7)).frame(width: 3, height: max(16, part * CGFloat(fit)))
-                        .offset(x: -2, y: min(part * CGFloat(first), geo.size.height - max(16, part * CGFloat(fit)))).accessibilityHidden(true)
+                .coordinateSpace(name: "lista")
+                .onPreferenceChange(Top.self) { view.top = $0 }
+                .onChange(of: level.selected) { i in
+                    // Como en el iPod: la lista solo se mueve cuando la selección llega al borde.
+                    if CGFloat(i) * height < view.top { reader.scrollTo(i, anchor: .top) }
+                    else if CGFloat(i + 1) * height > view.top + view.height { reader.scrollTo(i, anchor: .bottom) }
+                }
+                .onAppear {
+                    view.top = 0
+                    view.height = geo.size.height
+                    if level.selected > 0 { reader.scrollTo(level.selected, anchor: .center) }
                 }
             }
         }
+        .overlay {
+            if let letter = letter {
+                Text(letter).font(.system(size: 44, weight: .bold)).foregroundColor(.white).frame(width: 84, height: 84)
+                    .background(Color.black.opacity(0.72)).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).accessibilityHidden(true)
+            }
+        }
+    }
+
+    private struct Top: PreferenceKey {
+        static var defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
     }
 
     private func row(_ i: Int) -> some View {
@@ -158,10 +185,11 @@ struct WheelView: View {
         return HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(item.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
-                if isSongs { Text(item.detail).font(.system(size: 11)).lineLimit(1).opacity(0.75) }
+                if isSongs { Text(item.detail).font(.system(size: 12)).lineLimit(1).opacity(0.75) }
             }
             Spacer(minLength: 2)
-            if !isSongs, !item.detail.isEmpty { Text(item.detail).font(.system(size: 12)).lineLimit(1).opacity(0.7) }
+            if isSongs, item.song?.id == player.current?.id { Image(systemName: "speaker.wave.2.fill").font(.system(size: 12)).accessibilityLabel("Sonando") }
+            if !isSongs, !item.detail.isEmpty { Text(item.detail).font(.system(size: 13)).lineLimit(1).opacity(0.7) }
             if opens { Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).opacity(on ? 1 : 0.35) }
         }
         .foregroundColor(on ? .white : finish.text)
@@ -244,14 +272,56 @@ struct WheelView: View {
 
     // MARK: Rueda
 
-    private func turn(_ steps: Int) {
-        if isPlayingPage { player.seek(player.time + Double(steps) * 5); return }
-        guard !stack.isEmpty, !level.items.isEmpty else { return }
-        let new = max(0, min(level.items.count - 1, level.selected + steps))
+    /// `speed`: 0 despacio, 1 deprisa, 2 muy deprisa.
+    private func turn(_ steps: Int, _ speed: Int) {
+        if isPlayingPage {
+            // En una sesión de una hora, saltos más largos que en una canción.
+            player.seek(player.time + Double(steps * (speed + 1)) * max(5, player.duration / 80))
+            return
+        }
+        let count = level.items.count
+        guard count > 0 else { return }
+        // En listas cortas no se acelera, para no pasarse; en las largas, más cuanto más largas son.
+        let jump = count < 15 || speed == 0 ? 1 : speed == 1 ? 2 : max(4, count / 25)
+        var from = level.selected
+        if view.height > 0 {    // si se ha movido con el dedo, sigue desde lo que se ve
+            let first = Int((view.top / rowHeight).rounded(.up)), last = Int(((view.top + view.height) / rowHeight).rounded(.down)) - 1
+            if from < first - 1 { from = first - (steps > 0 ? 1 : 0) } else if from > last + 1 { from = last + (steps < 0 ? 1 : 0) }
+        }
+        let new = max(0, min(count - 1, from + steps * jump))
         guard new != level.selected else { return }
         stack[stack.count - 1].selected = new
         if click { AudioServicesPlaySystemSound(1104) }
         tick.selectionChanged()     // en un iPhone, además, vibra
+        if jump > 1, isSorted { show(String(level.items[new].title.prefix(1)).uppercased()) }
+    }
+
+    /// Solo las listas por orden alfabético enseñan la letra al correr.
+    private var isSorted: Bool {
+        switch level.page {
+        case .artists: return true
+        case .songs(let title, _): return title == "Canciones"
+        default: return false
+        }
+    }
+
+    private func show(_ new: String) {
+        letter = new
+        letterTask?.cancel()
+        letterTask = Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if !Task.isCancelled { letter = nil }
+        }
+    }
+
+    /// Mantener pulsado: MENÚ vuelve al principio y las flechas recorren la canción.
+    private func hold(_ zone: Wheel.Zone) {
+        switch zone {
+        case .back: if stack.count > 1 { go(forward: false) { stack.removeLast(stack.count - 1) } }
+        case .next: player.seek(min(player.time + 5, player.duration - 1))
+        case .previous: player.seek(player.time - 5)
+        case .play: break
+        }
     }
 
     private func press() {
@@ -261,6 +331,10 @@ struct WheelView: View {
         case .page(let page): go(forward: true) { stack.append(Level(page: page, items: items(page))) }
         case .songs(let songs, let i):
             player.play(songs, at: i)
+            go(forward: true) { stack.append(Level(page: .playing, items: [])) }
+        case .shuffle:
+            guard !library.songs.isEmpty else { return }
+            player.play(library.songs.shuffled(), at: 0)
             go(forward: true) { stack.append(Level(page: .playing, items: [])) }
         case .sound, .color:
             if case .sound = level.items[level.selected].action { click.toggle() } else { finish = finish.dark ? .plata : .grafito }
@@ -289,7 +363,7 @@ struct WheelView: View {
         switch page {
         case .root:
             return [Item(title: "Sonando", detail: "", action: .page(.playing), song: player.current),
-                    Item(title: "Mezclar todo", detail: "", action: .songs(library.songs.shuffled(), 0), icon: "shuffle"),
+                    Item(title: "Mezclar todo", detail: "", action: .shuffle, icon: "shuffle"),
                     Item(title: "Carpetas", detail: "", action: .page(.folders), icon: "folder.fill"),
                     list("Canciones", library.songs),
                     Item(title: "Artistas", detail: "\(library.artists.count)", action: .page(.artists), icon: "music.mic"),
@@ -329,14 +403,18 @@ private struct FillCover: View {
 struct Wheel: View {
     enum Zone { case back, next, previous, play }
     var finish = Finish.plata
-    let onStep: (Int) -> Void
+    let onStep: (Int, Int) -> Void
     let onCenter: () -> Void
     let onZone: (Zone) -> Void
+    let onHold: (Zone) -> Void
 
     @State private var lastAngle: Double?
     @State private var turned = 0.0      // giro acumulado sin gastar
     @State private var total = 0.0       // para distinguir un toque de un giro
     @State private var lastTime = Date()
+    @State private var pressed: Zone?
+    @State private var held = false
+    @State private var holding: Task<Void, Never>?
 
     private let step = 15.0
 
@@ -347,10 +425,10 @@ struct Wheel: View {
                 Circle().fill(finish.wheel).shadow(color: .black.opacity(finish.dark ? 0.5 : 0.22), radius: 5, y: 2)
                 Circle().strokeBorder(Color.black.opacity(finish.dark ? 0.6 : 0.10), lineWidth: 1)
                 Group {
-                    Text("MENÚ").font(.system(size: 15, weight: .bold)).offset(y: -side * 0.385)
-                    Image(systemName: "forward.end.alt.fill").offset(x: side * 0.375)
-                    Image(systemName: "backward.end.alt.fill").offset(x: -side * 0.375)
-                    Image(systemName: "playpause.fill").offset(y: side * 0.385)
+                    Text("MENÚ").font(.system(size: 15, weight: .bold)).opacity(pressed == .back ? 0.35 : 1).offset(y: -side * 0.385)
+                    Image(systemName: "forward.end.alt.fill").opacity(pressed == .next ? 0.35 : 1).offset(x: side * 0.375)
+                    Image(systemName: "backward.end.alt.fill").opacity(pressed == .previous ? 0.35 : 1).offset(x: -side * 0.375)
+                    Image(systemName: "playpause.fill").opacity(pressed == .play ? 0.35 : 1).offset(y: side * 0.385)
                 }
                 .foregroundColor(finish.glyph).allowsHitTesting(false).accessibilityHidden(true)
             }
@@ -359,7 +437,7 @@ struct Wheel: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Rueda")
             .accessibilityHint("Desliza arriba o abajo para moverte")
-            .accessibilityAdjustableAction { onStep($0 == .increment ? 1 : -1) }
+            .accessibilityAdjustableAction { onStep($0 == .increment ? 1 : -1, 0) }
             .accessibilityAction(named: "Atrás") { onZone(.back) }
             .accessibilityAction(named: "Siguiente canción") { onZone(.next) }
             .accessibilityAction(named: "Canción anterior") { onZone(.previous) }
@@ -374,9 +452,31 @@ struct Wheel: View {
         }
     }
 
+    private func zone(_ p: CGPoint, _ center: CGPoint) -> Zone {
+        let dx = p.x - center.x, dy = p.y - center.y
+        return abs(dx) > abs(dy) ? (dx > 0 ? .next : .previous) : (dy > 0 ? .play : .back)
+    }
+
+    private func startHold(_ zone: Zone) {
+        holding?.cancel()
+        holding = Task {
+            try? await Task.sleep(nanoseconds: 550_000_000)
+            while !Task.isCancelled {
+                held = true
+                onHold(zone)
+                if zone == .back || zone == .play { return }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+    }
+
     private func drag(center: CGPoint, hole: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
+                if pressed == nil, total == 0, !held {
+                    pressed = zone(value.startLocation, center)
+                    startHold(pressed!)
+                }
                 let dx = value.location.x - center.x, dy = value.location.y - center.y
                 // Cerca del centro el ángulo salta mucho: se ignora.
                 guard hypot(dx, dy) > hole * 0.8 else { lastAngle = nil; return }
@@ -385,7 +485,9 @@ struct Wheel: View {
                 guard let last = lastAngle else { return }
                 var delta = angle - last
                 if delta > 180 { delta -= 360 } else if delta < -180 { delta += 360 }
+                if held { return }
                 total += abs(delta)
+                if total >= 10 { pressed = nil; holding?.cancel() }     // ya no es un toque: está girando
                 turned += delta
                 let steps = Int(turned / step)
                 guard steps != 0 else { return }
@@ -393,13 +495,14 @@ struct Wheel: View {
                 // Girando deprisa avanza más: así se recorren listas largas.
                 let speed = Double(abs(steps)) * step / max(Date().timeIntervalSince(lastTime), 0.01)
                 lastTime = Date()
-                onStep(steps * (speed > 900 ? 5 : speed > 500 ? 2 : 1))
+                onStep(steps, speed > 900 ? 2 : speed > 500 ? 1 : 0)
             }
             .onEnded { value in
-                if total < 8, hypot(value.translation.width, value.translation.height) < 10 {
-                    let dx = value.location.x - center.x, dy = value.location.y - center.y
-                    onZone(abs(dx) > abs(dy) ? (dx > 0 ? .next : .previous) : (dy > 0 ? .play : .back))
-                }
+                holding?.cancel()
+                // El pulgar siempre resbala un poco: se admite como toque.
+                if !held, total < 10, hypot(value.translation.width, value.translation.height) < 16 { onZone(zone(value.startLocation, center)) }
+                pressed = nil
+                held = false
                 lastAngle = nil
                 turned = 0
                 total = 0
