@@ -231,13 +231,26 @@ struct PlaylistView: View {
 struct PCFields: View {
     @AppStorage("pcAddress") private var address = ""
     @AppStorage("pcCode") private var code = ""
+    @State private var newAddress = ""
+    @State private var newCode = ""
 
     var body: some View {
         Group {
-            TextField("Dirección, p. ej. 192.168.1.10", text: $address).keyboardType(.numbersAndPunctuation)
-            TextField("Código", text: $code)
+            TextField("Dirección, p. ej. 192.168.1.10", text: $newAddress).keyboardType(.numbersAndPunctuation)
+            TextField("Código", text: $newCode)
+            if newAddress != address || newCode != code {
+                Button("Guardar conexión") {
+                    address = newAddress
+                    code = newCode
+                }
+                .disabled(newAddress.isEmpty || newCode.isEmpty)
+            }
         }
         .autocapitalization(.none).disableAutocorrection(true)
+        .onAppear {
+            if newAddress.isEmpty { newAddress = address }
+            if newCode.isEmpty { newCode = code }
+        }
     }
 }
 

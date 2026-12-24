@@ -75,9 +75,11 @@ struct RootView: View {
     }
 
     private func page<V: View>(@ViewBuilder _ content: () -> V) -> some View {
-        NavigationView { content() }
-            .navigationViewStyle(.stack)
-            .safeAreaInset(edge: .bottom, spacing: 0) { MiniPlayer() }
+        VStack(spacing: 0) {
+            NavigationView { content() }.navigationViewStyle(.stack)
+            MiniPlayer()
+        }
+        .inkBackground()
     }
 }
 
@@ -87,6 +89,8 @@ struct Preview: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
     let screen: String
+    @StateObject private var sync = Sync()
+    @State private var clips: [Clip] = []
 
     var body: some View {
         Group {
@@ -94,12 +98,16 @@ struct Preview: View {
             case "rueda": WheelView()
             case "sonando": NowPlaying()
             case "videos": RootView(tab: 1)
+            case "revisar": Reviewer(kind: .review, clips: clips, index: 0).id(clips.count)
+            case "traer": NavigationView { SongList(title: sync.status, songs: nil) }.navigationViewStyle(.stack)
             case "viaje": RootView(tab: 2)
             default: RootView()
             }
         }
         .task {
             await library.rescan()
+            if screen == "revisar" { clips = (try? await PC.get("/clipazos/revisar")) ?? []; return }
+            if screen == "traer" { await sync.run(library: library); return }
             if screen != "videos" && screen != "viaje", !library.songs.isEmpty { player.play(library.songs, at: 0) }
         }
     }

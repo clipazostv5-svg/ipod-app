@@ -98,7 +98,7 @@ struct ClipsHome: View {
                 if address.isEmpty || code.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Conecta con tu PC").font(.headline)
-                        PCFields().textFieldStyle(.roundedBorder)
+                        PCFields().textFieldStyle(.roundedBorder).foregroundColor(Theme.video)
                     }
                     .card()
                 } else {
@@ -120,7 +120,7 @@ struct ClipsHome: View {
                 Button { desk = true } label: { Image(systemName: "rectangle.on.rectangle") }.accessibilityLabel("Panel de mesa")
             }
         }
-        .onAppear { if PC.ready { Task { await studio.load() } } }
+        .task(id: address + code) { if PC.ready { await studio.load() } }
         .fullScreenCover(isPresented: $desk) { DeskPanel(studio: studio).preferredColorScheme(.dark).foregroundColor(Theme.text) }
     }
 
