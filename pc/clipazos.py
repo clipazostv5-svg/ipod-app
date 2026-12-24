@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 CANAL = ("id", "name", "online", "paused", "running", "step", "week_views", "prev_views", "week_videos", "yt_subs",
-         "tt_followers", "review", "programados", "errors", "proximo")
+         "yt_views", "tt_followers", "tt_likes", "review", "programados", "errors", "proximo")
 DIAS = 14
 
 
@@ -86,6 +86,15 @@ class Clipazos:
                 proximos.append(ficha)
             elif ficha["dia"] >= dias[0]:
                 videos.append(ficha)
+        # Cada red por separado, sumando los vídeos que salieron cada día. None = ningún dato.
+        redes = {}
+        for v in videos:
+            for red in ("yt", "tt"):
+                if v[red] is not None:
+                    redes[v["cid"], v["dia"], red] = redes.get((v["cid"], v["dia"], red), 0) + v[red]
+        for c in canales:
+            for d in c["dias"]:
+                d.update({red: redes.get((c["id"], d["dia"], red)) for red in ("yt", "tt")})
         return {"hoy": hoy.isoformat(), "canales": canales, "videos": videos, "proximos": proximos[::-1][:6]}
 
     # Las fotos se piden sin código: cada enlace lleva su propia firma.

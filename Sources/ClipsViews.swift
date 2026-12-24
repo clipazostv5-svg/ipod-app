@@ -1,9 +1,52 @@
 import SwiftUI
 
+enum Net: String, CaseIterable, Identifiable {
+    case all, yt, tt
+    var id: String { rawValue }
+    var title: String { self == .all ? "Todo" : self == .yt ? "YouTube" : "TikTok" }
+    var icon: String { self == .tt ? "music.note" : "play.rectangle.fill" }
+}
+
+struct NetPicker: View {
+    @Binding var net: Net
+    var body: some View {
+        Picker("Red", selection: $net) { ForEach(Net.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+    }
+}
+
+/// YouTube y TikTok, uno al lado del otro. Al tocar uno se ve solo esa red.
+struct NetTiles: View {
+    let panel: Panel
+    @Binding var net: Net
+
+    var body: some View {
+        HStack(spacing: 10) {
+            tile(.yt, panel.total(\.yt_subs), "suscriptores")
+            tile(.tt, panel.total(\.tt_followers), "seguidores")
+        }
+    }
+
+    private func tile(_ which: Net, _ fans: Int?, _ word: String) -> some View {
+        let views = panel.only(which).total(\.week_views)
+        return Button { net = which } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Label(which.title, systemImage: which.icon).font(.footnote.weight(.semibold))
+                Text(number(views)).font(.system(size: 26, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
+                Text(views == nil ? "sin visitas aún" : "visitas esta semana").font(.caption2).foregroundColor(Theme.soft)
+                Text("\(number(fans)) \(word)").font(.caption2).foregroundColor(Theme.soft).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .panelCard()
+        }
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+    }
+}
+
 struct Panel: Decodable {
     struct Day: Decodable, Identifiable {
         let dia: String
-        let visitas: Int?       // nil = sin dato
+        var visitas: Int?       // nil = sin dato
+        var yt: Int? = nil
+        var tt: Int? = nil
         var id: String { dia }
     }
     struct Best: Decodable { let titulo: String; let visitas: Int }
@@ -14,16 +57,18 @@ struct Panel: Decodable {
         let paused: Bool?
         let running: Bool?
         let step: String?
-        let week_views: Int?
-        let prev_views: Int?
+        var week_views: Int?
+        var prev_views: Int?
         let week_videos: Int?
         let yt_subs: Int?
+        let yt_views: Int?
         let tt_followers: Int?
+        let tt_likes: Int?
         let review: Int?
         let programados: Int?
         let errors: Int?
-        let dias: [Day]
-        let mejor: Best?
+        var dias: [Day]
+        var mejor: Best?
 
         var state: String {
             if paused == true { return "En pausa" }
@@ -41,14 +86,29 @@ struct Panel: Decodable {
         let hora: String
         let yt: Int?
         let tt: Int?
-        let visitas: Int?
+        var visitas: Int?
         let foto: String
         var key: String { cid + "/" + id }
     }
     let hoy: String
-    let canales: [Channel]
-    let videos: [Video]
+    var canales: [Channel]
+    var videos: [Video]
     let proximos: [Video]
+
+    /// El mismo panel contando solo una red. La semana son los últimos 7 días, como en Clipazos.
+    func only(_ net: Net) -> Panel {
+        guard net != .all else { return self }
+        var copy = self
+        for i in copy.videos.indices { copy.videos[i].visitas = net == .yt ? videos[i].yt : videos[i].tt }
+        for i in copy.canales.indices {
+            for d in copy.canales[i].dias.indices { copy.canales[i].dias[d].visitas = net == .yt ? canales[i].dias[d].yt : canales[i].dias[d].tt }
+            let week = copy.canales[i].dias.suffix(7).compactMap(\.visitas)
+            copy.canales[i].week_views = week.isEmpty ? nil : week.reduce(0, +)
+            copy.canales[i].prev_views = nil
+            copy.canales[i].mejor = nil
+        }
+        return copy
+    }
 
     /// Colores en orden fijo: cada canal conserva el suyo. Comprobados para daltonismo sobre el fondo de la app.
     private static let colors = [Color(red: 0.224, green: 0.529, blue: 0.898), Color(red: 0.851, green: 0.349, blue: 0.149),
@@ -232,6 +292,7 @@ struct ClipsHome: View {
     @StateObject private var studio = Studio()
     @AppStorage("pcAddress") private var address = ""
     @AppStorage("pcCode") private var code = ""
+    @AppStorage("clipsNet") private var net = Net.all
     @State private var desk = false
 
     var body: some View {
@@ -244,7 +305,7 @@ struct ClipsHome: View {
                     }
                     Spacer()
                     round("arrow.clockwise", "Actualizar") { Task { await studio.load() } }
-                    round("rectangle.on.rectangle", "Panel de mesa") { desk = true }.disabled(studio.panel == nil)
+                    round("clock", "Reloj de mesa") { desk = true }.disabled(studio.panel == nil)
                 }
                 .padding(.top, 10)
                 if address.isEmpty || code.isEmpty {
@@ -268,8 +329,17 @@ struct ClipsHome: View {
         .fullScreenCover(isPresented: $desk) { DeskPanel(studio: studio).preferredColorScheme(.dark).foregroundColor(Theme.text) }
     }
 
-    @ViewBuilder private func content(_ panel: Panel) -> some View {
-        WeekCard(panel: panel).panelCard()
+    @ViewBuilder private func content(_ whole: Panel) -> some View {
+        let panel = whole.only(net)
+        NetPicker(net: $net)
+        WeekCard(panel: panel, net: net).panelCard()
+        if net == .all { NetTiles(panel: whole, net: $net) }
+        else {
+            HStack(spacing: 10) {
+                fans(net == .yt ? whole.total(\.yt_subs) : whole.total(\.tt_followers), net == .yt ? "suscriptores" : "seguidores")
+                fans(net == .yt ? whole.total(\.yt_views) : whole.total(\.tt_likes), net == .yt ? "visitas en total" : "me gusta en total")
+            }
+        }
         VStack(alignment: .leading, spacing: 10) {
             title("Hoy")
             TodayStrip(panel: panel)
@@ -277,7 +347,7 @@ struct ClipsHome: View {
         VStack(alignment: .leading, spacing: 10) {
             title("Canales")
             ForEach(panel.canales) { channel in
-                NavigationLink { ChannelView(panel: panel, channel: channel) } label: { ChannelCard(panel: panel, channel: channel) }
+                NavigationLink { ChannelView(whole: whole, id: channel.id) } label: { ChannelCard(panel: panel, channel: channel) }
             }
         }
         VStack(alignment: .leading, spacing: 10) {
@@ -287,6 +357,14 @@ struct ClipsHome: View {
         if let n = panel.total(\.review), n > 0 {
             Label(n == 1 ? "1 vídeo espera tu revisión" : "\(n) vídeos esperan tu revisión", systemImage: "eye").font(.footnote).foregroundColor(Theme.soft)
         }
+    }
+
+    private func fans(_ value: Int?, _ word: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(number(value)).font(.title2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.6)
+            Text(word).font(.caption).foregroundColor(Theme.soft).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .panelCard().accessibilityElement(children: .combine)
     }
 
     private func title(_ text: String) -> some View { Text(text).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader) }
@@ -306,6 +384,7 @@ private extension View {
 struct WeekCard: View {
     let panel: Panel
     var height: CGFloat = 120
+    var net = Net.all
 
     var body: some View {
         let known = panel.canales.filter(\.hasData)
@@ -318,7 +397,7 @@ struct WeekCard: View {
                 Spacer(minLength: 0)
                 if comparable { Trend(now: panel.total(\.week_views), before: panel.total(\.prev_views)) }
             }
-            if known.isEmpty { Text("Aún no hay visitas de los últimos 14 días.").font(.footnote).foregroundColor(Theme.soft) } else {
+            if known.isEmpty { Text(net == .tt ? "Clipazos aún no tiene visitas de TikTok de los últimos 14 días." : "Aún no hay visitas de los últimos 14 días.").font(.footnote).foregroundColor(Theme.soft) } else {
                 DayBars(panel: panel, channels: known, height: height)
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(known) { c in
@@ -430,13 +509,20 @@ struct ChannelCard: View {
 }
 
 struct ChannelView: View {
-    let panel: Panel
-    let channel: Panel.Channel
+    let whole: Panel
+    let id: String
+    @AppStorage("clipsNet") private var net = Net.all
+    private var panel: Panel { whole.only(net) }
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
+        if let channel = panel.canales.first(where: { $0.id == id }) { page(channel) }
+    }
+
+    private func page(_ channel: Panel.Channel) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                NetPicker(net: $net)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(number(channel.week_views)).font(.system(size: 40, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
@@ -445,12 +531,14 @@ struct ChannelView: View {
                         Trend(now: channel.week_views, before: channel.prev_views)
                     }
                     if channel.hasData { DayBars(panel: panel, channels: [channel], height: 110) }
-                    else { Text("Sin visitas en los últimos 14 días.").font(.footnote).foregroundColor(Theme.soft) }
+                    else { Text(net == .tt ? "Clipazos aún no tiene visitas de TikTok de este canal." : "Sin visitas en los últimos 14 días.").font(.footnote).foregroundColor(Theme.soft) }
                 }
                 .panelCard()
                 LazyVGrid(columns: columns, spacing: 10) {
-                    tile(number(channel.yt_subs), "suscriptores YouTube")
-                    tile(number(channel.tt_followers), "seguidores TikTok")
+                    if net != .tt { tile(number(channel.yt_subs), "suscriptores YouTube") }
+                    if net != .yt { tile(number(channel.tt_followers), "seguidores TikTok") }
+                    if net == .yt { tile(number(channel.yt_views), "visitas en total") }
+                    if net == .tt { tile(number(channel.tt_likes), "me gusta en total") }
                     tile(number(channel.week_videos), "vídeos esta semana")
                     tile(number(channel.programados), "programados")
                 }
@@ -480,34 +568,72 @@ struct ChannelView: View {
     }
 }
 
-/// Para dejar el iPod cargando en la mesa.
+/// Reloj para dejar el iPod cargando en la mesa: la hora, cada red y lo próximo que sale.
 struct DeskPanel: View {
     @ObservedObject var studio: Studio
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(context.date, style: .time).font(.system(size: 54, weight: .semibold, design: .rounded).monospacedDigit())
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.accessibilityLabel("Cerrar")
             }
-            if let panel = studio.panel {
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        WeekCard(panel: panel, height: 90).panelCard()
-                        TodayStrip(panel: panel)
-                    }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(context.date, style: .time).font(.system(size: 84, weight: .thin, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
+                    Text(dayName(DeskPanel.iso.string(from: context.date))).font(.title3).foregroundColor(Theme.soft)
                 }
-            } else { Spacer() }
-            if let error = studio.error { Text(error).font(.footnote).foregroundColor(Theme.video) }
+            }
+            Spacer(minLength: 16)
+            if let panel = studio.panel {
+                row(.yt, panel.only(.yt).total(\.week_views), "visitas esta semana", panel.total(\.yt_subs), "suscriptores")
+                Divider().padding(.vertical, 14)
+                row(.tt, panel.only(.tt).total(\.week_views), "visitas esta semana", panel.total(\.tt_followers), "seguidores")
+                Spacer(minLength: 16)
+                if let next = panel.proximos.first {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(next.dia == panel.hoy ? "Hoy a las \(next.hora)" : "\(dayName(next.dia, short: true)) a las \(next.hora)").font(.subheadline.weight(.semibold))
+                            Text(next.titulo).font(.footnote).foregroundColor(Theme.soft).lineLimit(1)
+                        }
+                    } icon: { Image(systemName: "calendar.badge.clock").foregroundColor(Theme.video) }
+                }
+            }
+            if let error = studio.error { Text(error).font(.footnote).foregroundColor(Theme.video).padding(.top, 8) }
         }
-        .padding(14).inkBackground()
+        .padding(.horizontal, 20).padding(.bottom, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).background(Color.black.ignoresSafeArea())
         .task { await studio.follow() }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    private static let iso: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private func row(_ net: Net, _ views: Int?, _ word: String, _ fans: Int?, _ fansWord: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(net.title, systemImage: net.icon).font(.footnote.weight(.semibold)).foregroundColor(Theme.soft)
+            HStack(alignment: .firstTextBaseline) {
+                big(views, word)
+                Spacer()
+                big(fans, fansWord)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func big(_ value: Int?, _ word: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(number(value)).font(.system(size: 34, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
+            Text(word).font(.caption).foregroundColor(Theme.soft)
+        }
+        .frame(minWidth: 110, alignment: .leading)
     }
 }
 
@@ -523,10 +649,15 @@ struct TodayPreview: View {
     }
 }
 
+struct DeskPreview: View {
+    @StateObject private var studio = Studio()
+    var body: some View { DeskPanel(studio: studio) }
+}
+
 struct ChannelPreview: View {
     @StateObject private var studio = Studio()
     var body: some View {
-        NavigationView { if let panel = studio.panel { ChannelView(panel: panel, channel: panel.canales[0]) } }.navigationViewStyle(.stack).task { await studio.load() }
+        NavigationView { if let panel = studio.panel { ChannelView(whole: panel, id: panel.canales[0].id) } }.navigationViewStyle(.stack).task { await studio.load() }
     }
 }
 #endif

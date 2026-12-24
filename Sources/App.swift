@@ -121,11 +121,16 @@ struct Preview: View {
     var body: some View {
         Group {
             switch screen {
-            case "rueda": WheelView()
+            case "rueda": WheelView().onAppear { UserDefaults.standard.set("plata", forKey: "wheelFinish") }
+            case "rueda2": WheelView(openPlaying: true).onAppear { UserDefaults.standard.set("plata", forKey: "wheelFinish") }
+            case "rueda3": WheelView(openPlaying: true).onAppear { UserDefaults.standard.set("grafito", forKey: "wheelFinish") }
+            case "rueda4": WheelView().onAppear { UserDefaults.standard.set("grafito", forKey: "wheelFinish") }
+            case "mesa": DeskPreview()
+            case "youtube", "tiktok": RootView(tab: 1).onAppear { UserDefaults.standard.set(screen == "tiktok" ? "tt" : "yt", forKey: "clipsNet") }
             case "sonando": NowPlaying().onAppear { UserDefaults.standard.set(false, forKey: "showLyrics") }
             case "letra": NowPlaying().onAppear { UserDefaults.standard.set(true, forKey: "showLyrics") }
             case "carpeta": NavigationView { SongList(title: "Makina", songs: nil, folder: .makina) }.navigationViewStyle(.stack)
-            case "videos": RootView(tab: 1)
+            case "videos": RootView(tab: 1).onAppear { UserDefaults.standard.set("all", forKey: "clipsNet") }
             case "traer": NavigationView { SongList(title: sync.status, songs: nil) }.navigationViewStyle(.stack)
             case "viaje": RootView(tab: 2)
             case "canal": ChannelPreview()
@@ -137,7 +142,7 @@ struct Preview: View {
             await library.rescan()
             for _ in 0..<20 where library.songs.isEmpty { try? await Task.sleep(nanoseconds: 200_000_000) }
             if screen == "traer" { await sync.run(library: library); return }
-            if screen != "videos" && screen != "viaje" && screen != "canal" && screen != "hoy", !library.songs.isEmpty { player.play(library.songs, at: 0) }
+            if !["videos", "viaje", "canal", "hoy", "mesa", "youtube", "tiktok"].contains(screen), !library.songs.isEmpty { player.play(library.songs, at: 0) }
         }
     }
 }

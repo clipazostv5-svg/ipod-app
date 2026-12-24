@@ -25,7 +25,7 @@ def canal(i, nombre, **mas):
     visitas = {d: v for d, v in zip(dias, VISITAS[i]) if v is not None}
     semana = sum(v or 0 for v in VISITAS[i][-7:]) if visitas else None
     return {"id": i, "name": nombre, "online": True, "paused": False, "running": False, "step": "", "week_views": semana, "prev_views": 900 if visitas else None,
-            "week_videos": 9, "yt_subs": 19, "tt_followers": 4, "review": 2, "programados": 3, "errors": 0, "per_day": visitas,
+            "week_videos": 9, "yt_subs": 19, "yt_views": 7382, "tt_followers": 4, "tt_likes": 84, "review": 2, "programados": 3, "errors": 0, "per_day": visitas,
             "best": {"t": "El vídeo inventado que más ha gustado", "s": 1481} if visitas else None, **mas}
 
 

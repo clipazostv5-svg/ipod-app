@@ -90,7 +90,7 @@ struct MusicHome: View {
         .background(LinearGradient(colors: [Theme.music.opacity(0.16), Theme.ink], startPoint: .top, endPoint: .center).background(Theme.ink).ignoresSafeArea())
         .navigationTitle("Música").navigationBarHidden(true)
         .fullScreenCover(isPresented: $wheel) {
-            WheelView().environmentObject(library).environmentObject(player).preferredColorScheme(.dark).foregroundColor(Theme.text)
+            WheelView().environmentObject(library).environmentObject(player)
         }
     }
 

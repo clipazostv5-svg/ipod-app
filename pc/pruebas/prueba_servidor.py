@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as t:
     assert pide("GET", "/clipazos/panel")[0] == 403
     p = json.loads(pide("GET", "/clipazos/panel", **ok)[1]); canal = p["canales"][0]
     assert "ajustes" not in canal and canal["mejor"] == {"titulo": "B", "visitas": 0}
-    assert len(canal["dias"]) == 14 and canal["dias"][-1] == {"dia": p["hoy"], "visitas": 7} and canal["dias"][0]["visitas"] is None
+    assert len(canal["dias"]) == 14 and canal["dias"][-1] == {"dia": p["hoy"], "visitas": 7, "yt": 5, "tt": None} and canal["dias"][0]["visitas"] is None
     assert [(v["id"], v["visitas"]) for v in p["videos"]] == [("0", 5), ("-24", None)], p["videos"]
     assert [v["id"] for v in p["proximos"]] == ["24", "48"]
     foto = p["videos"][0]["foto"]
