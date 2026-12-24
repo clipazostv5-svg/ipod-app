@@ -1,63 +1,130 @@
-"""Sirve la carpeta de música al iPod por la red local. Solo lectura y con código.
+"""Habla con la app del iPod por la red de casa: música y Clipazos. Pide un código.
 
-Uso: python servidor.py [carpeta] [puerto]
+Uso: python servidor.py [carpeta de música] [puerto]
 """
-import hashlib
 import hmac
 import json
+import os
 import secrets
 import shutil
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-FORMATOS = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".aif", ".aiff", ".caf"}
-CODIGO_TXT = Path(__file__).with_name("codigo.txt")
+from clipazos import Apagado, Clipazos
+from musica import Musica
+
+DATOS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MiIpod"
 
 
 def codigo():
-    if not CODIGO_TXT.exists():
-        CODIGO_TXT.write_text(secrets.token_hex(4), encoding="utf-8")
-    return CODIGO_TXT.read_text(encoding="utf-8").strip()
+    f = DATOS / "codigo.txt"
+    if not f.exists():
+        DATOS.mkdir(parents=True, exist_ok=True)
+        f.write_text(secrets.token_hex(4), encoding="utf-8")
+    return f.read_text(encoding="utf-8").strip()
 
 
-def canciones(carpeta):
-    """id -> (nombre en el iPod, ruta). Los nombres repetidos llevan un sufijo estable."""
-    salida, usados = {}, set()
-    for ruta in sorted(p for p in carpeta.rglob("*") if p.is_file() and p.suffix.lower() in FORMATOS):
-        clave = hashlib.sha256(ruta.relative_to(carpeta).as_posix().encode()).hexdigest()[:16]
-        nombre = ruta.name
-        if nombre.lower() in usados:
-            nombre = f"{ruta.stem} ({clave[:6]}){ruta.suffix}"
-        usados.add(nombre.lower())
-        salida[clave] = (nombre, ruta)
-    return salida
-
-
-def crear(carpeta, puerto, clave, host="0.0.0.0"):
+def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
     class Peticion(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
         timeout = 60
 
-        def do_GET(self):
-            if not hmac.compare_digest(self.headers.get("X-Codigo", "").encode(), clave.encode()):
-                return self.send_error(403)
-            lista = canciones(carpeta)
-            if self.path == "/canciones":
-                datos = json.dumps([{"id": i, "nombre": n, "bytes": r.stat().st_size} for i, (n, r) in lista.items()]).encode()
-                self.cabecera("application/json", len(datos))
-                return self.wfile.write(datos)
-            encontrada = lista.get(self.path.removeprefix("/cancion/"))
-            if not encontrada:
-                return self.send_error(404)
-            with encontrada[1].open("rb") as f:
-                self.cabecera("application/octet-stream", encontrada[1].stat().st_size)
-                shutil.copyfileobj(f, self.wfile, 256 * 1024)
+        def permitido(self):
+            if hmac.compare_digest(self.headers.get("X-Codigo", "").encode(), clave.encode()):
+                return True
+            time.sleep(0.5)  # frena a quien pruebe códigos
+            self.close_connection = True
+            self.json(403, {"detail": "El código no es correcto"})
+            return False
 
-        def cabecera(self, tipo, largo):
-            self.send_response(200)
-            self.send_header("Content-Type", tipo)
-            self.send_header("Content-Length", str(largo))
+        def do_GET(self):
+            try:
+                if self.path.startswith("/v/"):
+                    return self.video()
+                if not self.permitido():
+                    return
+                if self.path == "/canciones":
+                    lista = [{"id": i, "nombre": n, "bytes": r.stat().st_size} for i, (n, r) in list(musica.listas.items()) if r.exists()]
+                    return self.json(200, {"canciones": lista, "preparando": musica.pendientes, "errores": list(musica.errores.values())})
+                if self.path.startswith("/cancion/"):
+                    return self.cancion(self.path.removeprefix("/cancion/"))
+                if self.path == "/clipazos/resumen":
+                    return self.json(200, clipazos.resumen())
+                if self.path in ("/clipazos/revisar", "/clipazos/programados", "/clipazos/borradores"):
+                    return self.json(200, clipazos.videos(self.path.rsplit("/", 1)[1]))
+                self.json(404, {"detail": "No existe"})
+            except Apagado as e:
+                self.json(503, {"detail": str(e)})
+
+        def do_POST(self):
+            try:
+                largo = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                largo = -1
+            if not 0 < largo <= 4096:
+                self.close_connection = True
+                return self.json(400, {"detail": "Petición no válida"})
+            cuerpo = self.rfile.read(largo)
+            if not self.permitido():
+                return
+            try:
+                datos = json.loads(cuerpo)
+            except ValueError:
+                datos = None
+            if not isinstance(datos, dict) or not self.path.startswith("/clipazos/"):
+                return self.json(400, {"detail": "Petición no válida"})
+            try:
+                self.json(*clipazos.accion(self.path.removeprefix("/clipazos/"), datos))
+            except Apagado as e:
+                self.json(503, {"detail": str(e)})
+
+        def cancion(self, clave_cancion):
+            encontrada = musica.listas.get(clave_cancion)
+            if not encontrada or not encontrada[1].exists():
+                return self.json(404, {"detail": "Esa canción ya no está"})
+            with encontrada[1].open("rb") as f:
+                self.cabeceras(200, "application/octet-stream", os.fstat(f.fileno()).st_size)
+                self.enviar(f)
+
+        def video(self):
+            par = clipazos.archivo(self.path, self.headers.get("Range"))
+            if not par:
+                return self.json(403, {"detail": "Enlace no válido"})
+            con, r = par
+            try:
+                extra = {k: r.headers[k] for k in ("Content-Range", "Accept-Ranges") if r.headers.get(k)}
+                self.cabeceras(r.status, r.headers.get("Content-Type", "application/octet-stream"), int(r.headers.get("Content-Length") or 0), extra)
+                self.enviar(r)
+            finally:
+                con.close()
+
+        def enviar(self, origen):
+            try:
+                shutil.copyfileobj(origen, self.wfile, 256 * 1024)
+            except OSError:  # el iPod ha cortado (pasa al saltar de vídeo)
+                self.close_connection = True
+
+        def cabeceras(self, estado, tipo, largo, extra=None):
+            self.send_response(estado)
+            for k, v in {"Content-Type": tipo, "Content-Length": str(largo), **(extra or {})}.items():
+                self.send_header(k, v)
             self.end_headers()
+
+        def json(self, estado, datos):
+            cuerpo = json.dumps(datos, ensure_ascii=False).encode()
+            self.cabeceras(estado, "application/json; charset=utf-8", len(cuerpo))
+            self.enviar_bytes(cuerpo)
+
+        def enviar_bytes(self, cuerpo):
+            try:
+                self.wfile.write(cuerpo)
+            except OSError:
+                self.close_connection = True
+
+        def log_message(self, *a):
+            pass
 
     return ThreadingHTTPServer((host, puerto), Peticion)
 
@@ -65,6 +132,8 @@ def crear(carpeta, puerto, clave, host="0.0.0.0"):
 if __name__ == "__main__":
     carpeta = Path(sys.argv[1] if len(sys.argv) > 1 else Path.home() / "Music" / "iPod").resolve()
     puerto = int(sys.argv[2]) if len(sys.argv) > 2 else 8020
-    carpeta.mkdir(parents=True, exist_ok=True)
-    print(f"Carpeta: {carpeta}\nPuerto: {puerto}\nCodigo: {codigo()}", flush=True)
-    crear(carpeta, puerto, codigo()).serve_forever()
+    clave = codigo()
+    m = Musica(carpeta, DATOS / "preparada")
+    m.vigilar()
+    print(f"Música: {carpeta}\nPuerto: {puerto}\nCódigo: {clave}", flush=True)
+    crear(m, Clipazos(Path.home() / "clipazos-bot", clave), clave, puerto=puerto).serve_forever()

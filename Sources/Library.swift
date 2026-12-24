@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import UIKit
 
 struct Song: Identifiable, Codable, Hashable {
@@ -9,6 +10,33 @@ struct Song: Identifiable, Codable, Hashable {
     var duration: Double
 
     var url: URL { Library.documents.appendingPathComponent(id) }
+}
+
+struct Stat: Codable {
+    var plays = 0
+    var last: Date?
+    var added = Date()
+}
+
+enum SmartList: String, CaseIterable, Identifiable {
+    case most, forgotten, recent, never
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .most: return "Más escuchadas"
+        case .forgotten: return "Olvidadas"
+        case .recent: return "Recién añadidas"
+        case .never: return "Sin estrenar"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .most: return "flame"
+        case .forgotten: return "clock.arrow.circlepath"
+        case .recent: return "sparkles"
+        case .never: return "gift"
+        }
+    }
 }
 
 struct Playlist: Identifiable, Codable, Hashable {
@@ -24,6 +52,7 @@ final class Library: ObservableObject {
 
     @Published private(set) var songs: [Song] = []
     @Published private(set) var playlists: [Playlist] = []
+    @Published private(set) var stats: [String: Stat] = [:]
 
     private var scanning = false
     private var pendingScan = false
@@ -34,6 +63,7 @@ final class Library: ObservableObject {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         songs = load("songs.json") ?? []
         playlists = load("playlists.json") ?? []
+        stats = load("stats.json") ?? [:]
     }
 
     func rescan() async {
@@ -46,6 +76,11 @@ final class Library: ObservableObject {
             if found != songs {
                 songs = found
                 save(songs, "songs.json")
+            }
+            let new = found.filter { stats[$0.id] == nil }
+            if !new.isEmpty {
+                for song in new { stats[song.id] = Stat() }
+                save(stats, "stats.json")
             }
         } while pendingScan
         scanning = false
@@ -74,6 +109,42 @@ final class Library: ObservableObject {
                     duration: seconds.isFinite ? seconds : 0)
     }
 
+    /// El archivo ha cambiado: se vuelven a leer su título y su carátula.
+    func forgetMetadata(_ names: Set<String>) {
+        songs.removeAll { names.contains($0.id) }
+        names.forEach(Artwork.forget)
+    }
+
+    // MARK: Listas automáticas
+
+    func listened(_ song: Song) {
+        var s = stats[song.id] ?? Stat()
+        s.plays += 1
+        s.last = Date()
+        stats[song.id] = s
+        save(stats, "stats.json")
+    }
+
+    func songs(in list: SmartList) -> [Song] {
+        let monthAgo = Date().addingTimeInterval(-30 * 86400)
+        func stat(_ s: Song) -> Stat { stats[s.id] ?? Stat() }
+        switch list {
+        case .most:
+            return Array(songs.filter { stat($0).plays > 0 }.sorted { stat($0).plays > stat($1).plays }.prefix(50))
+        case .forgotten:
+            return songs.filter { (stat($0).last ?? .distantFuture) < monthAgo }.sorted { stat($0).last! < stat($1).last! }
+        case .recent:
+            return Array(songs.filter { stat($0).added > monthAgo }.sorted { stat($0).added > stat($1).added }.prefix(100))
+        case .never:
+            return songs.filter { stat($0).plays == 0 }
+        }
+    }
+
+    var artists: [(name: String, songs: [Song])] {
+        Dictionary(grouping: songs, by: \.artist).map { (name: $0.key, songs: $0.value) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     // MARK: Canciones
 
     /// Copia archivos elegidos en la app Archivos. Devuelve cuántos han fallado.
@@ -81,6 +152,7 @@ final class Library: ObservableObject {
         let failed = await Task.detached { () -> Int in
             var errors = 0
             for url in urls {
+                guard Library.formats.contains(url.pathExtension.lowercased()) else { errors += 1; continue }
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let target = Library.freeURL(for: url.lastPathComponent)
@@ -108,8 +180,10 @@ final class Library: ObservableObject {
         do { try FileManager.default.removeItem(at: song.url) } catch { return }
         songs.removeAll { $0.id == song.id }
         for i in playlists.indices { playlists[i].songs.removeAll { $0 == song.id } }
+        stats[song.id] = nil
         save(songs, "songs.json")
         save(playlists, "playlists.json")
+        save(stats, "stats.json")
     }
 
     // MARK: Listas
@@ -159,19 +233,24 @@ final class Library: ObservableObject {
 enum Artwork {
     private static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 80
+        c.countLimit = 40
         return c
     }()
+
+    static func forget(_ id: String) { cache.removeObject(forKey: id as NSString) }
 
     static func load(_ song: Song) async -> UIImage? {
         if let hit = cache.object(forKey: song.id as NSString) { return hit }
         let image = await Task.detached { () -> UIImage? in
             let items = AVURLAsset(url: song.url).commonMetadata
+            // ImageIO reduce sin cargar entera la imagen: el iPod tiene poca memoria.
             guard let data = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: .commonIdentifierArtwork).first?.dataValue,
-                  let full = UIImage(data: data), full.size.width > 0 else { return nil }
-            let side: CGFloat = 600
-            let scale = min(1, side / max(full.size.width, full.size.height))
-            return full.preparingThumbnail(of: CGSize(width: full.size.width * scale, height: full.size.height * scale)) ?? full
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let small = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 480] as CFDictionary) else { return nil }
+            return UIImage(cgImage: small)
         }.value
         if let image = image { cache.setObject(image, forKey: song.id as NSString) }
         return image

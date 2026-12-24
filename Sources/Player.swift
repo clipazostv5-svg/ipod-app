@@ -1,5 +1,6 @@
 import AVFoundation
 import MediaPlayer
+import SwiftUI
 import UIKit
 
 @MainActor
@@ -11,12 +12,19 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var artwork: UIImage?
     @Published private(set) var shuffle = false
     @Published var repeatMode: Repeat = .off
+    @Published private(set) var queue: [Song] = []
+    @Published private(set) var index = 0
+    @Published private(set) var sleepAt: Date?
     @Published var error: String?
 
+    /// Se llama cuando se ha escuchado al menos la mitad de una canción.
+    var onListened: ((Song) -> Void)?
+
     private var audio: AVAudioPlayer?
-    private var queue: [Song] = []
     private var original: [Song] = []
-    private var index = 0
+    private var sleepTimer: Timer?
+
+    var upcoming: [Song] { index + 1 < queue.count ? Array(queue[(index + 1)...]) : [] }
 
     var time: Double { audio?.currentTime ?? 0 }
     var duration: Double { audio?.duration ?? 0 }
@@ -89,6 +97,60 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
         startCurrent(skipBroken: true)
     }
 
+    // MARK: Cola
+
+    func playNext(_ song: Song) {
+        guard current != nil else { play([song], at: 0); return }
+        queue.insert(song, at: index + 1)
+        original.append(song)
+    }
+
+    func enqueue(_ song: Song) {
+        guard current != nil else { play([song], at: 0); return }
+        queue.append(song)
+        original.append(song)
+    }
+
+    func moveUpcoming(from: IndexSet, to: Int) {
+        var list = upcoming
+        list.move(fromOffsets: from, toOffset: to)
+        queue = Array(queue[...index]) + list
+    }
+
+    func removeUpcoming(_ offsets: IndexSet) {
+        var list = upcoming
+        list.remove(atOffsets: offsets)
+        queue = Array(queue[...index]) + list
+    }
+
+    func playUpcoming(_ offset: Int) {
+        guard queue.indices.contains(index + 1 + offset) else { return }
+        index += 1 + offset
+        startCurrent(skipBroken: false)
+    }
+
+    // MARK: Dormir
+
+    func sleep(minutes: Int?) {
+        sleepTimer?.invalidate()
+        sleepTimer = nil
+        sleepAt = nil
+        guard let minutes = minutes else { return }
+        let date = Date().addingTimeInterval(Double(minutes) * 60)
+        sleepAt = date
+        sleepTimer = Timer.scheduledTimer(withTimeInterval: Double(minutes) * 60, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.pause()
+                self?.sleepAt = nil
+            }
+        }
+    }
+
+    private func countIfListened(finished: Bool) {
+        guard let song = current, finished || (duration > 0 && time / duration >= 0.5) else { return }
+        onListened?(song)
+    }
+
     private func mix() {
         let song = queue[index]
         var rest = queue
@@ -99,7 +161,8 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func advance(automatic: Bool) {
         guard !queue.isEmpty else { return }
-        if automatic && repeatMode == .one { startCurrent(skipBroken: false); return }
+        if automatic { countIfListened(finished: true) }
+        if automatic && repeatMode == .one { startCurrent(skipBroken: false, counted: true); return }
         if index + 1 < queue.count {
             index += 1
         } else if repeatMode == .all {
@@ -109,10 +172,11 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
             seek(0)
             return
         }
-        startCurrent(skipBroken: automatic)
+        startCurrent(skipBroken: automatic, counted: automatic)
     }
 
-    private func startCurrent(skipBroken: Bool) {
+    private func startCurrent(skipBroken: Bool, counted: Bool = false) {
+        if !counted { countIfListened(finished: false) }
         var tries = skipBroken ? queue.count : 1
         while tries > 0 {
             tries -= 1
@@ -135,6 +199,8 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 return
             } catch {
+                audio?.stop()
+                isPlaying = false
                 self.error = "No se puede reproducir «\(song.title)»."
                 if tries > 0 { index = (index + 1) % queue.count }
             }
@@ -145,6 +211,9 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func stop() {
         audio?.stop()
         audio = nil
+        queue = []
+        original = []
+        index = 0
         current = nil
         artwork = nil
         isPlaying = false
