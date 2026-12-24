@@ -126,6 +126,7 @@ struct Preview: View {
             case "rueda3": WheelView(openPlaying: true).onAppear { UserDefaults.standard.set("grafito", forKey: "wheelFinish") }
             case "rueda4": WheelView().onAppear { UserDefaults.standard.set("grafito", forKey: "wheelFinish") }
             case "mesa": DeskPreview()
+            case "totales": TotalsPreview()
             case "youtube", "tiktok": RootView(tab: 1).onAppear { UserDefaults.standard.set(screen == "tiktok" ? "tt" : "yt", forKey: "clipsNet") }
             case "sonando": NowPlaying().onAppear { UserDefaults.standard.set(false, forKey: "showLyrics") }
             case "letra": NowPlaying().onAppear { UserDefaults.standard.set(true, forKey: "showLyrics") }

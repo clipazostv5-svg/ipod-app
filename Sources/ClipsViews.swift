@@ -695,6 +695,19 @@ struct TodayPreview: View {
     }
 }
 
+struct TotalsPreview: View {
+    @StateObject private var studio = Studio()
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                if let panel = studio.panel { Totals(panel: panel, net: .tt).panelCard(); Totals(panel: panel, net: .yt).panelCard(); NetTiles(panel: panel, net: .constant(.all)) }
+            }
+            .padding(14)
+        }
+        .inkBackground().task { await studio.load() }
+    }
+}
+
 struct DeskPreview: View {
     @StateObject private var studio = Studio()
     var body: some View { DeskPanel(studio: studio) }
