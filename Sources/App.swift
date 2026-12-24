@@ -106,6 +106,7 @@ struct Preview: View {
         }
         .task {
             await library.rescan()
+            for _ in 0..<20 where library.songs.isEmpty { try? await Task.sleep(nanoseconds: 200_000_000) }
             if screen == "revisar" { clips = (try? await PC.get("/clipazos/revisar")) ?? []; return }
             if screen == "traer" { await sync.run(library: library); return }
             if screen != "videos" && screen != "viaje", !library.songs.isEmpty { player.play(library.songs, at: 0) }
