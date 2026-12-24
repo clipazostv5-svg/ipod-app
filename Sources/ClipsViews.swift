@@ -64,6 +64,7 @@ struct Panel: Decodable {
         let yt_views: Int?
         let tt_followers: Int?
         let tt_likes: Int?
+        let tt_al: String?      // cuándo leyó Clipazos los datos de TikTok
         let review: Int?
         let programados: Int?
         let errors: Int?
@@ -75,6 +76,14 @@ struct Panel: Decodable {
             if online != true { return "Apagado" }
             if running == true { return step.flatMap { $0.isEmpty ? nil : $0 } ?? "Trabajando" }
             return "Encendido"
+        }
+        /// Aviso cuando los totales no son de ahora. nil = al día.
+        func oldNote(_ net: Net) -> String? {
+            if net == .tt, let al = tt_al, let date = ISO8601DateFormatter().date(from: al) {
+                if online == true, Date().timeIntervalSince(date) < 3600 { return nil }
+                return "\(online == true ? "Dato" : "Canal apagado, dato") del \(dayName(String(al.prefix(10)), short: true)) a las \(al.dropFirst(11).prefix(5))"
+            }
+            return online == true ? nil : "Canal apagado: último dato guardado"
         }
         var hasData: Bool { dias.contains { $0.visitas != nil } }
     }
@@ -396,7 +405,7 @@ struct Totals: View {
                             RoundedRectangle(cornerRadius: 3).fill(panel.color(c.id)).frame(width: max(3, g.size.width * CGFloat(c[keyPath: big] ?? 0) / top))
                         }
                         .frame(height: 6).accessibilityHidden(true)
-                        if c.online != true { Text("Apagado: es el último dato guardado").font(.caption2).foregroundColor(Theme.soft) }
+                        if let note = c.oldNote(net) { Label(note, systemImage: "clock.arrow.circlepath").font(.caption2).foregroundColor(Theme.soft) }
                     }
                     .accessibilityElement(children: .combine)
                 }

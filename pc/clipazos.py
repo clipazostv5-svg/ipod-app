@@ -4,6 +4,8 @@ import hmac
 import http.client
 import json
 import socket
+import sqlite3
+from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -63,6 +65,19 @@ class Clipazos:
             raise Apagado("Clipazos ha dado un error")
         return datos
 
+    def _fecha_tiktok(self, cid):
+        """Cuándo leyó Clipazos los datos de TikTok de ese canal. Abre su base en solo lectura y mira únicamente esa fecha."""
+        base = self.canales_json.parent / ("data" if cid == "es" else f"data_{cid}") / "clipbot.db"
+        if not base.is_file():
+            return None
+        try:
+            with closing(sqlite3.connect(f"{base.resolve().as_uri()}?mode=ro", uri=True, timeout=2)) as c:
+                fila = c.execute("SELECT json_extract(value, '$.updated') FROM settings WHERE key='channel_stats'").fetchone()
+        except sqlite3.Error:
+            return None
+        cuando = local(fila[0]) if fila and isinstance(fila[0], str) else None
+        return cuando.isoformat(timespec="seconds") if cuando else None
+
     def panel(self):
         puerto, hoy = self._vivo(), date.today()
         ahora = datetime.now().astimezone()
@@ -70,7 +85,7 @@ class Clipazos:
         canales = []
         for c in self._json(puerto, "/api/hub"):
             por_dia, mejor = c.get("per_day") or {}, c.get("best") or {}
-            canales.append({**{k: c.get(k) for k in CANAL},
+            canales.append({**{k: c.get(k) for k in CANAL}, "tt_al": self._fecha_tiktok(c["id"]),
                             # None = ningún vídeo con dato ese día, que no es lo mismo que cero visitas
                             "dias": [{"dia": d, "visitas": por_dia.get(d)} for d in dias],
                             "mejor": {"titulo": mejor.get("t") or "", "visitas": mejor["s"]} if mejor.get("s") is not None else None})
