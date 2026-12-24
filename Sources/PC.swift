@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct Failure: LocalizedError {
@@ -7,7 +8,7 @@ struct Failure: LocalizedError {
 /// Habla con pc/servidor.py.
 enum PC {
     static var address: String { (UserDefaults.standard.string(forKey: "pcAddress") ?? "").trimmingCharacters(in: .whitespaces) }
-    static var code: String { (UserDefaults.standard.string(forKey: "pcCode") ?? "").trimmingCharacters(in: .whitespaces) }
+    static var code: String { (UserDefaults.standard.string(forKey: "pcCode") ?? "").trimmingCharacters(in: .whitespaces).lowercased() }
     static var ready: Bool { !address.isEmpty && !code.isEmpty }
 
     static func url(_ path: String) -> URL? {
@@ -15,10 +16,17 @@ enum PC {
         return URL(string: "http://\(host)\(path)")
     }
 
-    static func request(_ path: String) throws -> URLRequest {
+    /// El código nunca viaja: solo una firma hecha con él, que vale para una petición y dos minutos.
+    static func request(_ path: String, method: String = "GET", body: Data = Data()) throws -> URLRequest {
         guard ready, let url = url(path) else { throw Failure(errorDescription: "Pon la dirección y el código del PC.") }
         var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        r.setValue(code, forHTTPHeaderField: "X-Codigo")
+        let stamp = "\(Int(Date().timeIntervalSince1970)).\(UUID().uuidString)"
+        let hash = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("\(method)\n\(path)\n\(stamp)\n\(hash)".utf8), using: SymmetricKey(data: Data(code.utf8)))
+        r.httpMethod = method
+        if !body.isEmpty { r.httpBody = body }
+        r.setValue(stamp, forHTTPHeaderField: "X-Hora")
+        r.setValue(mac.map { String(format: "%02x", $0) }.joined(), forHTTPHeaderField: "X-Firma")
         return r
     }
 
@@ -29,9 +37,7 @@ enum PC {
     }
 
     static func post(_ path: String, _ body: [String: Any]) async throws {
-        var r = try request(path)
-        r.httpMethod = "POST"
-        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let r = try request(path, method: "POST", body: try JSONSerialization.data(withJSONObject: body))
         let (data, response) = try await send(r)
         try check(response, data)
     }
@@ -63,10 +69,21 @@ final class Sync: ObservableObject {
             let id: String
             let nombre: String
             let bytes: Int64
+            let version: String
         }
         let canciones: [Item]
         let preparando: Int
         let errores: [String]
+    }
+
+    /// Qué archivo del iPod es cada canción del PC: así nunca se pisa otra con el mismo nombre.
+    private struct Local: Codable {
+        let file: String
+        let version: String
+    }
+    private var known: [String: Local] {
+        get { UserDefaults.standard.data(forKey: "synced").flatMap { try? JSONDecoder().decode([String: Local].self, from: $0) } ?? [:] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "synced") }
     }
 
     func run(library: Library) async {
@@ -75,12 +92,11 @@ final class Sync: ObservableObject {
         progress = 0
         status = "Conectando con el PC…"
         defer { running = false }
-        var changed = Set<String>()
         do {
             let remote: Remote = try await PC.get("/canciones")
             let missing = remote.canciones.filter { item in
-                let size = (try? FileManager.default.attributesOfItem(atPath: target(item).path))?[.size] as? NSNumber
-                return size?.int64Value != item.bytes
+                guard let local = known[item.id], local.version == item.version else { return true }
+                return !FileManager.default.fileExists(atPath: Library.documents.appendingPathComponent(local.file).path)
             }
             for (i, item) in missing.enumerated() {
                 status = "\(i + 1) de \(missing.count): \(item.nombre)"
@@ -89,13 +105,18 @@ final class Sync: ObservableObject {
                 try PC.check(response)
                 let size = (try FileManager.default.attributesOfItem(atPath: temp.path))[.size] as? NSNumber
                 guard size?.int64Value == item.bytes else { throw Failure(errorDescription: "«\(item.nombre)» ha llegado incompleta. Vuelve a probar.") }
-                let url = target(item)
-                if FileManager.default.fileExists(atPath: url.path) {
+                // Solo el nombre: el PC no puede escribir fuera de Documentos.
+                let name = (item.nombre as NSString).lastPathComponent
+                let old = known[item.id].map { Library.documents.appendingPathComponent($0.file) }
+                let url: URL
+                if let old = old, FileManager.default.fileExists(atPath: old.path), old.pathExtension == (name as NSString).pathExtension {
+                    url = old
                     _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
                 } else {
+                    url = Library.freeURL(for: name)
                     try FileManager.default.moveItem(at: temp, to: url)
                 }
-                changed.insert(url.lastPathComponent)
+                known[item.id] = Local(file: url.lastPathComponent, version: item.version)
             }
             progress = 1
             status = missing.isEmpty ? "Ya lo tienes todo (\(remote.canciones.count) canciones)." : "Listo: \(missing.count) canciones nuevas."
@@ -104,12 +125,6 @@ final class Sync: ObservableObject {
         } catch {
             status = error.localizedDescription
         }
-        library.forgetMetadata(changed)
         await library.rescan()
-    }
-
-    private func target(_ item: Remote.Item) -> URL {
-        // Solo el nombre: el PC no puede escribir fuera de Documentos.
-        Library.documents.appendingPathComponent((item.nombre as NSString).lastPathComponent)
     }
 }

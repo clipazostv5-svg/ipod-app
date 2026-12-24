@@ -1,13 +1,18 @@
-"""Habla con la app del iPod por la red de casa: música y Clipazos. Pide un código.
+"""Habla con la app del iPod por la red de casa: música y Clipazos.
+
+El código nunca viaja: cada petición va firmada con él, caduca y no se puede repetir.
 
 Uso: python servidor.py [carpeta de música] [puerto]
 """
+import base64
+import hashlib
 import hmac
 import json
 import os
 import secrets
 import shutil
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,21 +27,47 @@ def codigo():
     f = DATOS / "codigo.txt"
     if not f.exists():
         DATOS.mkdir(parents=True, exist_ok=True)
-        f.write_text(secrets.token_hex(4), encoding="utf-8")
+        f.write_text(base64.b32encode(secrets.token_bytes(8)).decode()[:12].lower(), encoding="utf-8")
     return f.read_text(encoding="utf-8").strip()
 
 
+MARGEN = 120  # segundos que vale una firma
+
+
+def firma(clave, metodo, ruta, hora, cuerpo=b""):
+    texto = f"{metodo}\n{ruta}\n{hora}\n{hashlib.sha256(cuerpo).hexdigest()}"
+    return hmac.new(clave.encode(), texto.encode(), hashlib.sha256).hexdigest()
+
+
 def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
+    usadas, cerrojo = {}, threading.Lock()
+
     class Peticion(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         timeout = 60
 
-        def permitido(self):
-            if hmac.compare_digest(self.headers.get("X-Codigo", "").encode(), clave.encode()):
-                return True
-            time.sleep(0.5)  # frena a quien pruebe códigos
+        def permitido(self, cuerpo=b""):
+            hora, dada = self.headers.get("X-Hora", ""), self.headers.get("X-Firma", "")
+            buena = firma(clave, self.command, self.path, hora, cuerpo)
+            fallo = "El código no es correcto"
+            if hmac.compare_digest(dada.encode(), buena.encode()):
+                ahora = time.time()
+                try:
+                    desfase = abs(ahora - int(hora.split(".")[0]))
+                except ValueError:
+                    desfase = MARGEN + 1
+                fallo = "La hora del iPod y la del PC no coinciden"
+                if desfase <= MARGEN:
+                    with cerrojo:
+                        for f in [f for f, t in usadas.items() if ahora - t > 2 * MARGEN]:
+                            del usadas[f]
+                        repetida = buena in usadas
+                        usadas[buena] = ahora
+                    if not repetida:
+                        return True
+                    fallo = "Petición repetida"
             self.close_connection = True
-            self.json(403, {"detail": "El código no es correcto"})
+            self.json(403, {"detail": fallo})
             return False
 
         def do_GET(self):
@@ -46,7 +77,7 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
                 if not self.permitido():
                     return
                 if self.path == "/canciones":
-                    lista = [{"id": i, "nombre": n, "bytes": r.stat().st_size} for i, (n, r) in list(musica.listas.items()) if r.exists()]
+                    lista = [{"id": i, "nombre": n, "bytes": r.stat().st_size, "version": v} for i, (n, r, v) in list(musica.listas.items()) if r.exists()]
                     return self.json(200, {"canciones": lista, "preparando": musica.pendientes, "errores": list(musica.errores.values())})
                 if self.path.startswith("/cancion/"):
                     return self.cancion(self.path.removeprefix("/cancion/"))
@@ -67,7 +98,7 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
                 self.close_connection = True
                 return self.json(400, {"detail": "Petición no válida"})
             cuerpo = self.rfile.read(largo)
-            if not self.permitido():
+            if not self.permitido(cuerpo):
                 return
             try:
                 datos = json.loads(cuerpo)

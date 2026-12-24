@@ -8,6 +8,7 @@ struct Song: Identifiable, Codable, Hashable {
     var artist: String
     var album: String
     var duration: Double
+    var stamp: String?      // tamaño y fecha: si cambian, el archivo es otro
 
     var url: URL { Library.documents.appendingPathComponent(id) }
 }
@@ -90,11 +91,17 @@ final class Library: ObservableObject {
         let paths = (try? FileManager.default.subpathsOfDirectory(atPath: documents.path)) ?? []
         return paths
             .filter { formats.contains(($0 as NSString).pathExtension.lowercased()) }
-            .map { known[$0] ?? read($0) }
+            .map { path in
+                let info = try? FileManager.default.attributesOfItem(atPath: documents.appendingPathComponent(path).path)
+                let date = (info?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                let stamp = "\((info?[.size] as? NSNumber)?.int64Value ?? 0)-\(Int(date))"
+                if let song = known[path], song.stamp == stamp { return song }
+                return read(path, stamp)
+            }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
-    nonisolated private static func read(_ path: String) -> Song {
+    nonisolated private static func read(_ path: String, _ stamp: String) -> Song {
         let asset = AVURLAsset(url: documents.appendingPathComponent(path))
         func text(_ key: AVMetadataIdentifier) -> String? {
             let value = AVMetadataItem.metadataItems(from: asset.commonMetadata, filteredByIdentifier: key).first?.stringValue
@@ -106,13 +113,8 @@ final class Library: ObservableObject {
                     title: text(.commonIdentifierTitle) ?? name,
                     artist: text(.commonIdentifierArtist) ?? "Artista desconocido",
                     album: text(.commonIdentifierAlbumName) ?? "",
-                    duration: seconds.isFinite ? seconds : 0)
-    }
-
-    /// El archivo ha cambiado: se vuelven a leer su título y su carátula.
-    func forgetMetadata(_ names: Set<String>) {
-        songs.removeAll { names.contains($0.id) }
-        names.forEach(Artwork.forget)
+                    duration: seconds.isFinite ? seconds : 0,
+                    stamp: stamp)
     }
 
     // MARK: Listas automáticas
@@ -237,10 +239,9 @@ enum Artwork {
         return c
     }()
 
-    static func forget(_ id: String) { cache.removeObject(forKey: id as NSString) }
-
     static func load(_ song: Song) async -> UIImage? {
-        if let hit = cache.object(forKey: song.id as NSString) { return hit }
+        let key = "\(song.id)|\(song.stamp ?? "")" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
         let image = await Task.detached { () -> UIImage? in
             let items = AVURLAsset(url: song.url).commonMetadata
             // ImageIO reduce sin cargar entera la imagen: el iPod tiene poca memoria.
@@ -252,7 +253,7 @@ enum Artwork {
                     kCGImageSourceThumbnailMaxPixelSize: 480] as CFDictionary) else { return nil }
             return UIImage(cgImage: small)
         }.value
-        if let image = image { cache.setObject(image, forKey: song.id as NSString) }
+        if let image = image { cache.setObject(image, forKey: key) }
         return image
     }
 }

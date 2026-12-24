@@ -47,8 +47,10 @@ struct Trip: Codable {
 
     var start: Date? {
         let p = inicio.split(separator: "-").compactMap { Int($0) }
-        guard p.count == 3 else { return nil }
-        return Trip.calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2]))
+        let parts = DateComponents(year: p.first, month: p.dropFirst().first, day: p.dropFirst(2).first)
+        guard p.count == 3, let date = Trip.calendar.date(from: parts),
+              Trip.calendar.dateComponents([.year, .month, .day], from: date) == parts else { return nil }  // 31 de febrero
+        return date
     }
 
     /// Mismas cuentas que LongRoam: un transporte nocturno gasta una noche antes de llegar.
@@ -87,6 +89,10 @@ final class TripStore: ObservableObject {
     func open(_ url: URL) -> String? {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
+        // LongRoam puede meter las fotos dentro: más de 40 MB no caben en la memoria del iPod.
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 40_000_000 {
+            return "La copia pesa demasiado. Expórtala sin fotos."
+        }
         guard let data = try? Data(contentsOf: url), let file = try? JSONDecoder().decode(File.self, from: data),
               (1...2).contains(file.version), !file.viaje.legs.isEmpty else { return "Ese archivo no es una copia de LongRoam." }
         do {
@@ -97,9 +103,10 @@ final class TripStore: ObservableObject {
         return nil
     }
 
-    func remove() {
-        try? FileManager.default.removeItem(at: saved)
+    func remove() -> String? {
+        do { try FileManager.default.removeItem(at: saved) } catch { return "No se ha podido quitar el viaje." }
         trip = nil
+        return nil
     }
 }
 
@@ -157,7 +164,7 @@ struct TripHome: View {
             if case .success(let url) = result { error = store.open(url) }
         }
         .confirmationDialog("¿Quitar el viaje de este iPod?", isPresented: $removing, titleVisibility: .visible) {
-            Button("Quitar", role: .destructive) { store.remove() }
+            Button("Quitar", role: .destructive) { error = store.remove() }
         } message: { Text("En LongRoam no se borra nada.") }
         .alert("Viaje", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("Vale", role: .cancel) {}

@@ -87,7 +87,7 @@ class Musica:
             if nombre.lower() in usados:
                 nombre = f"{ruta.stem} ({clave[:6]}){final.suffix.lower()}"
             usados.add(nombre.lower())
-            nuevas[clave] = (nombre, final)
+            nuevas[clave] = (nombre, final, version)
         self.listas, self.errores = nuevas, errores
         self._hechas = {v: f for v, f in self._hechas.items() if v in versiones}
         for f in self.cache.glob("*"):  # copias de canciones que ya no están (la carpeta es solo nuestra)

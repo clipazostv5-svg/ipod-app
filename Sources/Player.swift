@@ -81,7 +81,7 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
             mix()
         } else {
             queue = original
-            index = queue.firstIndex(of: song) ?? 0
+            index = queue.firstIndex { $0.id == song.id } ?? 0
         }
     }
 

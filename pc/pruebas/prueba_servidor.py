@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -51,7 +53,7 @@ with tempfile.TemporaryDirectory() as t:
     (ent / "rota.mp3").write_bytes(b"nada")
     antes = {p: p.read_bytes() for p in ent.rglob("*") if p.is_file()}
     m = Musica(ent, t / "cache"); m.repasar(espera=0)
-    por = {n: f for n, f in m.listas.values()}
+    por = {n: f for n, f, _ in m.listas.values()}
     assert set(por) == {"Ana - Sol.mp3", "bien.mp3", "Leo - Mar.m4a"}, por
     assert list(m.errores.values()) == ["rota.mp3"]
     e, _ = mirar(por["Ana - Sol.mp3"]); assert (e["title"], e["artist"]) == ("Sol", "Ana")
@@ -65,14 +67,21 @@ with tempfile.TemporaryDirectory() as t:
     (t / "canales.json").write_text(json.dumps([{"id": "x", "port": falso.server_port}]))
     s = servidor.crear(m, Clipazos(t, "abc"), "abc", "127.0.0.1", 0); threading.Thread(target=s.serve_forever, daemon=True).start()
 
-    def pide(met, ruta, cuerpo=None, **cab):
+    def pide(met, ruta, cuerpo=None, clave=None, hora=None, **cab):
         c = http.client.HTTPConnection("127.0.0.1", s.server_port, timeout=10)
-        c.request(met, ruta, json.dumps(cuerpo) if cuerpo is not None else None, cab); r = c.getresponse(); d = r.read(); c.close()
+        d = json.dumps(cuerpo).encode() if cuerpo is not None else b""
+        if clave:
+            hora = hora or f"{int(time.time())}.{uuid.uuid4()}"
+            cab |= {"X-Hora": hora, "X-Firma": servidor.firma(clave, met, ruta, hora, d)}
+        c.request(met, ruta, d or None, cab); r = c.getresponse(); d = r.read(); c.close()
         return r.status, d
-    ok = {"X-Codigo": "abc"}
+    ok = {"clave": "abc"}
     st, d = pide("GET", "/canciones", **ok); lista = json.loads(d)["canciones"]
     assert st == 200 and all(len(pide("GET", "/cancion/" + x["id"], **ok)[1]) == x["bytes"] for x in lista)
-    assert pide("GET", "/canciones", **{"X-Codigo": "mal"})[0] == 403
+    assert pide("GET", "/canciones", clave="mal")[0] == 403
+    fija = f"{int(time.time())}.x"
+    assert [pide("GET", "/canciones", clave="abc", hora=fija)[0] for _ in range(2)] == [200, 403], "se puede repetir"
+    assert pide("GET", "/canciones", clave="abc", hora=f"{int(time.time()) - 500}.x")[0] == 403, "no caduca"
     assert json.loads(pide("GET", "/clipazos/resumen", **ok)[1])[0].get("ajustes") is None
     v = json.loads(pide("GET", "/clipazos/revisar", **ok)[1])[0]
     assert pide("GET", v["video"], Range="bytes=2-4") == (206, b"234")
