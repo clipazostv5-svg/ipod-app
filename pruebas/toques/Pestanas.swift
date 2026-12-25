@@ -55,6 +55,24 @@ final class Pestanas: XCTestCase {
         }
     }
 
+    /// Adelantar mueve la canción de verdad: la barra sigue andando y la canción acaba antes.
+    func testAdelantarLaCancion() {
+        open(labelled("Artistas"))
+        open(labelled("Melendi"))
+        open(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Prueba")).firstMatch)
+        let bar = app.descendants(matching: .any)["Barra de la canción"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        let slider = app.sliders["Posición"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        slider.adjust(toNormalizedSliderPosition: 0.6)
+        let dropped = slider.value as? String
+        sleep(3)
+        XCTAssertNotEqual(slider.value as? String, dropped, "La barra se queda enganchada")
+        slider.adjust(toNormalizedSliderPosition: 0.9)
+        XCTAssertTrue(app.buttons["Pausar"].firstMatch.waitForNonExistence(timeout: 9), "La canción no ha saltado: sigue sonando")
+    }
+
     func testClipazosVuelveDesdeUnCanal() {
         tab("Clipazos").tap()
         XCTAssertTrue(app.staticTexts["Tus canales"].waitForExistence(timeout: 20))

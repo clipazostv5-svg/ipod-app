@@ -484,13 +484,15 @@ struct MiniPlayer: View {
 struct Scrubber: View {
     @EnvironmentObject var player: Player
     @State private var dragging: Double?
+    @State private var held = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
             let total = max(player.duration, 1)
             let position = min(dragging ?? player.time, total)
             VStack(spacing: 0) {
-                Slider(value: Binding(get: { position }, set: { dragging = $0 }), in: 0...total) { editing in
+                Slider(value: Binding(get: { position }, set: { if held { dragging = $0 } else { player.seek($0) } }), in: 0...total) { editing in
+                    held = editing   // el último valor puede llegar después de soltar: entonces salta directamente
                     if !editing, let value = dragging { player.seek(value); dragging = nil }
                 }
                 .accentColor(.white)

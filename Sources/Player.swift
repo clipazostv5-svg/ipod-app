@@ -70,7 +70,16 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func seek(_ seconds: Double) {
-        audio?.currentTime = max(0, min(seconds, duration))
+        guard let audio = audio else { return }
+        // Sin parar antes, en algunos iPhone cambia el tiempo pero el sonido sigue por donde iba.
+        let target = max(0, min(seconds, duration - 0.3))
+        let sounding = audio.isPlaying
+        if sounding { audio.stop() }
+        audio.currentTime = target
+        if sounding {
+            audio.prepareToPlay()
+            isPlaying = audio.play()
+        }
         updateInfo()
     }
 
