@@ -1,4 +1,5 @@
-"""Puente con Clipazos Studio: solo lee lo que enseña el panel del iPod. No cambia nada del proyecto."""
+"""Puente con Clipazos Studio: lo que enseña Base y las tres órdenes que da una persona al ver un vídeo.
+Aquí no se decide nada: aprobar, deshacer y borrar los hace el propio Clipazos, con sus comprobaciones."""
 import hashlib
 import hmac
 import http.client
@@ -17,6 +18,10 @@ DIAS = 14
 
 class Apagado(Exception):
     pass
+
+
+class Rechazado(Exception):
+    """Clipazos no ha querido, y dice por qué."""
 
 
 def local(cuando):
@@ -44,10 +49,10 @@ class Clipazos:
                 continue
         raise Apagado("Clipazos está apagado en el PC")
 
-    def _pedir(self, puerto, ruta):
-        con = http.client.HTTPConnection("127.0.0.1", puerto, timeout=30)
+    def _pedir(self, puerto, ruta, metodo="GET", cuerpo=None, cabeceras=None):
+        con = http.client.HTTPConnection("127.0.0.1", puerto, timeout=30 if metodo == "GET" else 125)
         try:
-            con.request("GET", ruta)
+            con.request(metodo, ruta, cuerpo, cabeceras or {})
             return con, con.getresponse()
         except OSError:
             con.close()
@@ -89,7 +94,18 @@ class Clipazos:
                             # None = ningún vídeo con dato ese día, que no es lo mismo que cero visitas
                             "dias": [{"dia": d, "visitas": por_dia.get(d)} for d in dias],
                             "mejor": {"titulo": mejor.get("t") or "", "visitas": mejor["s"]} if mejor.get("s") is not None else None})
-        videos, proximos = [], []
+        videos, proximos, cola = [], [], []
+        # Aprobados que aún no se han subido: con hora van con los próximos; sin ella, a la cola.
+        for v in self._json(puerto, "/api/hub/videos?status=ready"):
+            sale = local(v.get("scheduled"))
+            ficha = {"cid": v["cid"], "id": v["id"], "titulo": v.get("title") or "", "dia": sale.date().isoformat() if sale else "",
+                     "hora": sale.strftime("%H:%M") if sale else "", "yt": None, "tt": None, "visitas": None, "foto": self.firmar(v["thumb"])}
+            if not sale:
+                cola.append(ficha)
+            elif sale > ahora:
+                proximos.append(ficha)
+        pendientes = [{"cid": v["cid"], "id": v["id"], "titulo": v.get("title") or "", "canal": v.get("channel") or "",
+                       "foto": self.firmar(v["thumb"]), "video": self.firmar(v["video"])} for v in self._json(puerto, "/api/hub/videos?status=review")]
         for v in self._json(puerto, "/api/hub/videos?status=published&limit=150"):
             sale = local(v.get("when"))
             if not sale:
@@ -110,9 +126,35 @@ class Clipazos:
         for c in canales:
             for d in c["dias"]:
                 d.update({red: redes.get((c["id"], d["dia"], red)) for red in ("yt", "tt")})
-        return {"hoy": hoy.isoformat(), "puerto": puerto, "canales": canales, "videos": videos, "proximos": proximos[::-1][:6]}
+        return {"hoy": hoy.isoformat(), "canales": canales, "videos": videos, "proximos": sorted(proximos, key=lambda v: (v["dia"], v["hora"]))[:8], "pendientes": pendientes, "cola": cola}
 
-    # Las fotos se piden sin código: cada enlace lleva su propia firma.
+    def orden(self, nombre, datos):
+        """Pasa a Clipazos una orden de la persona sobre un solo vídeo."""
+        cid, vid, cuando = (datos.get(k) for k in ("cid", "id", "cuando"))
+        if not all(isinstance(x, str) and 0 < len(x) < 200 for x in (cid, vid)) or not (cuando is None or isinstance(cuando, str)):
+            raise Rechazado("Falta saber qué vídeo es")
+        puerto = self._vivo()
+        if nombre == "borrar":  # solo lo que espera aprobación, nunca algo ya aprobado o publicado
+            if not any(v["id"] == vid for v in self._json(puerto, f"/api/hub/videos?status=review&cid={quote(cid, safe='')}")):
+                raise Rechazado("Ese vídeo ya no está por aprobar")
+            ruta, envio = f"clips/{quote(vid, safe='')}/delete", {}
+        else:
+            ruta, envio = {"aprobar": "estudio/aprobar", "deshacer": "estudio/retener"}[nombre], {"id": vid}
+            if nombre == "aprobar" and cuando:
+                envio["cuando"] = cuando
+        con, r = self._pedir(puerto, f"/api/ch/{quote(cid, safe='')}/api/{ruta}", "POST", json.dumps(envio).encode(), {"Content-Type": "application/json"})
+        try:
+            vuelta = json.loads(r.read())
+        except (OSError, ValueError):
+            vuelta = {}
+        finally:
+            con.close()
+        if r.status != 200:
+            detalle = vuelta.get("detail") if isinstance(vuelta, dict) else None
+            raise Rechazado(detalle if isinstance(detalle, str) else "Clipazos ha dado un error")
+        return {"ok": True}
+
+    # Las fotos y los vídeos se piden sin código: cada enlace lleva su propia firma.
     def _firma(self, ruta):
         return hmac.new(self.secreto, ruta.encode(), hashlib.sha256).hexdigest()[:32]
 
@@ -120,9 +162,9 @@ class Clipazos:
         corta = ruta.removeprefix("/api/hub/file/")
         return f"/v/{quote(corta)}?f={self._firma(corta)}"
 
-    def archivo(self, url):
+    def archivo(self, url, trozo=None):
         partes = urlsplit(url)
         corta = unquote(partes.path.removeprefix("/v/"))
         if not hmac.compare_digest(partes.query.encode(), f"f={self._firma(corta)}".encode()):
             return None
-        return self._pedir(self._vivo(), "/api/hub/file/" + quote(corta))
+        return self._pedir(self._vivo(), "/api/hub/file/" + quote(corta), cabeceras={"Range": trozo} if trozo else None)

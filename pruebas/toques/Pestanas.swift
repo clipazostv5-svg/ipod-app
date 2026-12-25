@@ -65,12 +65,34 @@ final class Pestanas: XCTestCase {
         XCTAssertTrue(app.staticTexts["Tus canales"].exists)
     }
 
-    func testAprobarAbreClipazosYVuelve() {
+    /// El recorrido entero: aprobar, deshacer, dejar para luego, elegir día, borrar y terminar.
+    func testAprobarVideos() {
         tab("Clipazos").tap()
-        open(app.buttons["Ver y aprobar"].firstMatch)
-        XCTAssertTrue(app.staticTexts["Pantalla: #biblioteca/review"].waitForExistence(timeout: 40), "No abre lo que hay por aprobar")
-        app.buttons.matching(NSPredicate(format: "label IN %@", ["Done", "OK", "Listo", "Close", "Cerrar"])).firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Tus canales"].waitForExistence(timeout: 10))
+        open(labelled("Ver y aprobar"))
+        let first = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Vídeo nuevo número 1")).firstMatch
+        XCTAssertTrue(app.staticTexts["1 de 5"].waitForExistence(timeout: 10))
+        XCTAssertTrue(first.exists)
+        app.buttons["Aprobar"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["1 de 4"].waitForExistence(timeout: 10))
+        app.buttons["Deshacer"].tap()
+        XCTAssertTrue(app.staticTexts["1 de 5"].waitForExistence(timeout: 10))
+        XCTAssertTrue(first.exists, "Deshacer no devuelve el mismo vídeo")
+        app.buttons["Aprobar"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["1 de 4"].waitForExistence(timeout: 10))
+        app.buttons["Luego"].tap()
+        XCTAssertTrue(app.staticTexts["2 de 4"].waitForExistence(timeout: 5))
+        app.buttons["Elegir día"].tap()
+        XCTAssertTrue(app.buttons["Aprobar para ese día"].waitForExistence(timeout: 5))
+        app.buttons["Aprobar para ese día"].tap()
+        XCTAssertTrue(app.staticTexts["2 de 3"].waitForExistence(timeout: 10))
+        app.buttons["Borrar"].tap()
+        XCTAssertTrue(app.buttons["Borrar para siempre"].waitForExistence(timeout: 5))
+        app.buttons["Borrar para siempre"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["2 de 2"].waitForExistence(timeout: 10))
+        app.buttons["Luego"].tap()
+        XCTAssertTrue(app.staticTexts["Has llegado al final"].waitForExistence(timeout: 5))
+        app.buttons["Terminar"].tap()
+        XCTAssertTrue(app.staticTexts["2 vídeos por aprobar"].waitForExistence(timeout: 15), "El inicio no se pone al día")
         open(labelled("Todos los números"))
         XCTAssertTrue(app.navigationBars["Todos los números"].waitForExistence(timeout: 5))
     }

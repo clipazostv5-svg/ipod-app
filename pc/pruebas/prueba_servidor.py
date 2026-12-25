@@ -20,16 +20,31 @@ from musica import Musica, mirar, por_nombre
 AHORA = datetime.now(timezone.utc)
 
 
+ORDENES = []
+
+
 class Falso(BaseHTTPRequestHandler):
+    def do_POST(self):
+        ORDENES.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        mal = "malo" in str(ORDENES[-1])
+        d = json.dumps({"detail": "YouTube no quiere"} if mal else {"ok": True}).encode()
+        self.send_response(502 if mal else 200); self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d)
+
     def do_GET(self):
         if self.path == "/api/hub":
             d = json.dumps([{"id": "x", "name": "X", "review": 1, "ajustes": "privado", "best": {"t": "B", "s": 0},
                              "per_day": {datetime.now().date().isoformat(): 7}}]).encode()
+        elif "status=review" in self.path or "status=ready" in self.path:
+            base = {"cid": "x", "channel": "X", "title": "P", "video": "/api/hub/file/x/ai_1.mp4", "thumb": "/api/hub/file/x/ai_1.jpg", "when": AHORA.isoformat()}
+            d = json.dumps([{**base, "id": "ai:1", "scheduled": None}] if "review" in self.path else
+                           [{**base, "id": "r1", "scheduled": None}, {**base, "id": "r2", "scheduled": (AHORA + timedelta(hours=30)).isoformat()}]).encode()
         elif self.path.startswith("/api/hub/videos"):
             d = json.dumps([{"cid": "x", "id": str(h), "title": "T", "when": (AHORA + timedelta(hours=h)).isoformat(), "yt_views": yt, "tt_views": None,
                              "video": "/api/hub/file/x/1.mp4", "thumb": "/api/hub/file/x/ñ 1.jpg"} for h, yt in ((48, None), (24, None), (0, 5), (-24, None), (-999, 9))]).encode()
         else:
             d = b"0123456789"
+            if self.headers.get("Range") == "bytes=2-4":
+                self.send_response(206); self.send_header("Content-Range", "bytes 2-4/10"); self.send_header("Content-Length", "3"); self.end_headers(); return self.wfile.write(d[2:5])
         self.send_response(200); self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d)
 
     def log_message(self, *a): pass
@@ -67,13 +82,13 @@ with tempfile.TemporaryDirectory() as t:
     (t / "canales.json").write_text(json.dumps([{"id": "x", "port": falso.server_port}]))
     s = servidor.crear(m, Clipazos(t, "abc"), "abc", "127.0.0.1", 0); threading.Thread(target=s.serve_forever, daemon=True).start()
 
-    def pide(met, ruta, clave=None, hora=None):
+    def pide(met, ruta, clave=None, hora=None, cuerpo=b"", firmado=None):
         c = http.client.HTTPConnection("127.0.0.1", s.server_port, timeout=10)
         cab = {}
         if clave:
             hora = hora or f"{int(time.time())}.{uuid.uuid4()}"
-            cab = {"X-Hora": hora, "X-Firma": servidor.firma(clave, met, ruta, hora, b"")}
-        c.request(met, ruta, headers=cab); r = c.getresponse(); d = r.read(); c.close()
+            cab = {"X-Hora": hora, "X-Firma": servidor.firma(clave, met, ruta, hora, cuerpo if firmado is None else firmado)}
+        c.request(met, ruta, cuerpo or None, cab); r = c.getresponse(); d = r.read(); c.close()
         return r.status, d
     ok = {"clave": "abc"}
     st, d = pide("GET", "/canciones", **ok); lista = json.loads(d)["canciones"]
@@ -88,15 +103,31 @@ with tempfile.TemporaryDirectory() as t:
     assert pide("GET", "/canciones", clave="abc", hora=f"{int(time.time()) - 500}.x")[0] == 403, "no caduca"
     assert pide("GET", "/clipazos/panel")[0] == 403
     p = json.loads(pide("GET", "/clipazos/panel", **ok)[1]); canal = p["canales"][0]
-    assert canal["tt_al"] is None and p["puerto"] == falso.server_port
+    assert canal["tt_al"] is None
     assert "ajustes" not in canal and canal["mejor"] == {"titulo": "B", "visitas": 0}
     assert len(canal["dias"]) == 14 and canal["dias"][-1] == {"dia": p["hoy"], "visitas": 7, "yt": 5, "tt": None} and canal["dias"][0]["visitas"] is None
     assert [(v["id"], v["visitas"]) for v in p["videos"]] == [("0", 5), ("-24", None)], p["videos"]
-    assert [v["id"] for v in p["proximos"]] == ["24", "48"]
+    assert [v["id"] for v in p["proximos"]] == ["24", "r2", "48"] and [v["id"] for v in p["cola"]] == ["r1"]
     foto = p["videos"][0]["foto"]
     assert pide("GET", foto) == (200, b"0123456789")
     assert pide("GET", foto[:-1] + ("0" if foto[-1] != "0" else "1"))[0] == 403 and pide("GET", "/v/x/otro.mp4?f=")[0] == 403
-    assert pide("POST", "/clipazos/aprobar", **ok)[0] == 501, "el iPod solo mira"
+    # Ver el vídeo a trozos y dar órdenes: solo las tres que hay, firmadas y sobre un vídeo concreto.
+    pen, = p["pendientes"]; assert (pen["id"], pen["canal"]) == ("ai:1", "X") and pide("GET", pen["video"])[0] == 200
+    c = http.client.HTTPConnection("127.0.0.1", s.server_port, timeout=10); c.request("GET", pen["video"], headers={"Range": "bytes=2-4"}); r = c.getresponse()
+    assert (r.status, r.headers["Content-Range"], r.read()) == (206, "bytes 2-4/10", b"234"); c.close()
+    manda = lambda orden, d, **k: pide("POST", "/clipazos/" + orden, cuerpo=json.dumps(d).encode(), **{**ok, **k})  # noqa: E731
+    v = {"cid": "x", "id": "ai:1"}
+    assert manda("aprobar", v)[0] == manda("aprobar", {**v, "cuando": "2027-01-01T10:00:00Z"})[0] == manda("deshacer", v)[0] == manda("borrar", v)[0] == 200
+    assert ORDENES == [("/api/ch/x/api/estudio/aprobar", {"id": "ai:1"}), ("/api/ch/x/api/estudio/aprobar", {"id": "ai:1", "cuando": "2027-01-01T10:00:00Z"}),
+                       ("/api/ch/x/api/estudio/retener", {"id": "ai:1"}), ("/api/ch/x/api/clips/ai%3A1/delete", {})], ORDENES
+    hechas = len(ORDENES)
+    assert manda("aprobar", v, clave=None)[0] == manda("aprobar", v, clave="mal")[0] == 403, "sin código no se aprueba"
+    assert manda("aprobar", v, firmado=b"{}")[0] == 403, "se puede cambiar el vídeo por el camino"
+    assert manda("borrar", {"cid": "x", "id": "r2"})[0] == 409, "borra algo ya aprobado"
+    assert manda("publicar", v)[0] == 404 and manda("aprobar", {"cid": "x"})[0] == 409 and pide("POST", "/clipazos/aprobar", cuerpo=b"x", **ok)[0] == 400
+    assert pide("POST", "/clipazos/aprobar", cuerpo=b"x" * 5000, **ok)[0] == 413
+    assert len(ORDENES) == hechas, "ha llegado una orden que no debía"
+    st, d = manda("aprobar", {"cid": "x", "id": "malo"}); assert (st, json.loads(d)["detail"]) == (409, "YouTube no quiere")
     falso.shutdown(); falso.server_close()
     assert pide("GET", "/clipazos/panel", **ok)[0] == 503
     s.shutdown(); s.server_close()

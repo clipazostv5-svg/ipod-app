@@ -34,6 +34,15 @@ VIDEOS = [{"cid": "ab"[n % 2], "id": str(n), "title": f"Vídeo de prueba con un 
            "yt_views": yt, "tt_views": tt, "thumb": f"/api/hub/file/a/{n}.png"} for n, (h, yt, tt) in enumerate(((20, None, None), (0, 111, 20), (0, 74, None), (0, None, None), (-24, 231, None), (-48, 40, 3)))]
 
 
+ESTADO = {str(n): "review" for n in range(100, 105)}   # los que esperan aprobación
+VIDEO = Path(__file__).with_name("video.mp4").read_bytes()
+
+
+def nuevos(estado):
+    return [{"cid": "ab"[int(i) % 2], "channel": ["Canal de prueba", "Otro canal inventado"][int(i) % 2], "id": i, "title": f"Vídeo nuevo número {int(i) - 99}", "when": HOY.isoformat(),
+             "scheduled": None, "thumb": f"/api/hub/file/a/{int(i) - 99}.png", "video": f"/api/hub/file/a/{i}.mp4"} for i, e in ESTADO.items() if e == estado]
+
+
 def png(n):
     fila = bytes([0]) + bytes((60 + 30 * n, 60, 200 - 25 * n)) * 9
     trozo = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
@@ -44,18 +53,39 @@ class Falso(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/hub":
             d = json.dumps(CANALES).encode()
+        elif "status=review" in self.path or "status=ready" in self.path:
+            d = json.dumps(nuevos("review" if "review" in self.path else "ready")).encode()
+        elif self.path.endswith(".mp4"):
+            return self.trozo()
         elif self.path.startswith("/api/hub/videos"):
             d = json.dumps(VIDEOS).encode()
-        elif self.path == "/":
-            d = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><h1>Clipazos de prueba</h1><p id=p></p><script>p.textContent='Pantalla: '+location.hash</script>".encode()
         else:
-            d = png(int(Path(self.path).stem)) if self.path.startswith("/api/") else b""
+            d = png(int(Path(self.path).stem))
         self.send_response(200)
-        if self.path == "/":
-            self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(d)))
         self.end_headers()
         self.wfile.write(d)
+
+
+    def trozo(self):
+        a, _, b = self.headers.get("Range", "bytes=0-").removeprefix("bytes=").partition("-")
+        a, b = int(a), min(int(b or len(VIDEO)), len(VIDEO) - 1)
+        self.send_response(206)
+        for k, v in {"Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Content-Range": f"bytes {a}-{b}/{len(VIDEO)}", "Content-Length": str(b - a + 1)}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(VIDEO[a:b + 1])
+
+    def do_POST(self):
+        d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path.endswith("/delete"):
+            ESTADO.pop(self.path.split("/")[-2])
+        else:
+            ESTADO[d["id"]] = "ready" if self.path.endswith("aprobar") else "review"
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
 
 
 class Musica:

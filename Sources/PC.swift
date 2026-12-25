@@ -36,6 +36,14 @@ enum PC {
         return data
     }
 
+    /// Manda una orden. Puede tardar: a veces Clipazos tiene que hablar antes con YouTube.
+    static func order(_ path: String, _ body: [String: String]) async throws {
+        var r = try request(path, method: "POST", body: try JSONSerialization.data(withJSONObject: body))
+        r.timeoutInterval = 130
+        let (data, response) = try await send(r)
+        try check(response, data)
+    }
+
     static func get<T: Decodable>(_ path: String) async throws -> T {
         try JSONDecoder().decode(T.self, from: try await data(path))
     }

@@ -17,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from clipazos import Apagado, Clipazos
+from clipazos import Apagado, Clipazos, Rechazado
 from musica import Musica
 
 DATOS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MiIpod"
@@ -46,9 +46,9 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
         protocol_version = "HTTP/1.1"
         timeout = 60
 
-        def permitido(self):
+        def permitido(self, cuerpo=b""):
             hora, dada = self.headers.get("X-Hora", ""), self.headers.get("X-Firma", "")
-            buena = firma(clave, self.command, self.path, hora, b"")
+            buena = firma(clave, self.command, self.path, hora, cuerpo)
             fallo = "El código no es correcto"
             if hmac.compare_digest(dada.encode(), buena.encode()):
                 ahora = time.time()
@@ -90,6 +90,31 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
             except Apagado as e:
                 self.json(503, {"detail": str(e)})
 
+        def do_POST(self):
+            """Las únicas órdenes que hay: las de la persona que está viendo un vídeo por aprobar."""
+            try:
+                largo = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                largo = -1
+            if not 0 <= largo <= 4096:
+                self.close_connection = True
+                return self.json(413, {"detail": "Petición demasiado grande"})
+            cuerpo = self.rfile.read(largo)
+            if not self.permitido(cuerpo):
+                return
+            nombre = self.path.removeprefix("/clipazos/")
+            if self.path not in ("/clipazos/aprobar", "/clipazos/deshacer", "/clipazos/borrar"):
+                return self.json(404, {"detail": "No existe"})
+            try:
+                datos = json.loads(cuerpo)
+                self.json(200, clipazos.orden(nombre, datos if isinstance(datos, dict) else {}))
+            except ValueError:
+                self.json(400, {"detail": "No se entiende la petición"})
+            except Rechazado as e:
+                self.json(409, {"detail": str(e)})
+            except Apagado as e:
+                self.json(503, {"detail": str(e)})
+
         def cancion(self, clave_cancion):
             encontrada = musica.listas.get(clave_cancion)
             if not encontrada or not encontrada[1].exists():
@@ -112,12 +137,13 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
             self.enviar_bytes(datos)
 
         def foto(self):
-            par = clipazos.archivo(self.path)
+            par = clipazos.archivo(self.path, self.headers.get("Range"))  # el vídeo se pide a trozos
             if not par:
                 return self.json(403, {"detail": "Enlace no válido"})
             con, r = par
             try:
-                self.cabeceras(r.status, r.headers.get("Content-Type", "application/octet-stream"), int(r.headers.get("Content-Length") or 0))
+                self.cabeceras(r.status, r.headers.get("Content-Type", "application/octet-stream"), int(r.headers.get("Content-Length") or 0),
+                               {k: r.headers[k] for k in ("Accept-Ranges", "Content-Range") if r.headers.get(k)})
                 self.enviar(r)
             finally:
                 con.close()
@@ -128,9 +154,9 @@ def crear(musica, clipazos, clave, host="0.0.0.0", puerto=8020):
             except OSError:  # el iPod ha cortado (pasa al saltar de vídeo)
                 self.close_connection = True
 
-        def cabeceras(self, estado, tipo, largo):
+        def cabeceras(self, estado, tipo, largo, mas=None):
             self.send_response(estado)
-            for k, v in {"Content-Type": tipo, "Content-Length": str(largo)}.items():
+            for k, v in {"Content-Type": tipo, "Content-Length": str(largo), **(mas or {})}.items():
                 self.send_header(k, v)
             self.end_headers()
 
