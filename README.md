@@ -1,4 +1,4 @@
-# Mi iPod
+# Base (antes «Mi iPod»)
 
 App de música para iPod touch (iOS 15). GitHub Actions compila `MiIpod.ipa` sin firmar y se instala desde Windows con Sideloadly.
 

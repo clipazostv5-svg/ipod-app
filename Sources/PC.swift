@@ -30,10 +30,14 @@ enum PC {
         return r
     }
 
-    static func get<T: Decodable>(_ path: String) async throws -> T {
+    static func data(_ path: String) async throws -> Data {
         let (data, response) = try await send(try request(path))
         try check(response, data)
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
+    }
+
+    static func get<T: Decodable>(_ path: String) async throws -> T {
+        try JSONDecoder().decode(T.self, from: try await data(path))
     }
 
     static func check(_ response: URLResponse, _ data: Data = Data()) throws {
@@ -46,7 +50,7 @@ enum PC {
 
     private static func send(_ r: URLRequest) async throws -> (Data, URLResponse) {
         do { return try await URLSession.shared.data(for: r) } catch let error as URLError where error.code != .cancelled {
-            throw Failure(errorDescription: "No llego al PC. Comprueba que está encendido y en el mismo Wi-Fi.")
+            throw Failure(errorDescription: "No llego al PC. Comprueba que está encendido y que Tailscale está conectado.")
         }
     }
 }

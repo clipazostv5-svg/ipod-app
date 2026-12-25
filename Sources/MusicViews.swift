@@ -232,7 +232,7 @@ struct SongList: View {
         .searchable(text: $search, prompt: "Buscar")
         .inkBackground()
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("¿Borrar del iPod?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
+        .confirmationDialog("¿Borrar de este aparato?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
                             titleVisibility: .visible, presenting: toDelete) { song in
             Button("Borrar «\(song.title)»", role: .destructive) {
                 player.forget(song)
@@ -395,7 +395,7 @@ struct AddView: View {
             Section {
                 Button("Elegir archivos") { picking = true }
                 if !message.isEmpty { Text(message).font(.footnote).foregroundColor(Theme.soft) }
-            } header: { Text("Desde el iPod") } footer: { Text("También puedes usar Compartir en otra app y elegir Mi iPod.") }
+            } header: { Text("Desde este aparato") } footer: { Text("También puedes usar Compartir en otra app y elegir Base.") }
             .listRowBackground(Theme.surface)
         }
         .inkBackground()

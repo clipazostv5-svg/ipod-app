@@ -143,7 +143,7 @@ struct TripHome: View {
         Group {
             if let trip = store.trip { TripView(trip: trip) } else {
                 VStack(spacing: 14) {
-                    Empty(icon: "map", text: "Lleva tu viaje de LongRoam sin internet.\n\nEn LongRoam pulsa «Descargar copia» y manda el archivo al iPod por AirDrop.")
+                    Empty(icon: "map", text: "Lleva tu viaje de LongRoam sin internet.\n\nEn LongRoam pulsa «Descargar copia» y manda el archivo a este aparato por AirDrop.")
                     Button("Elegir archivo") { picking = true }.font(.headline).foregroundColor(Theme.ink)
                         .frame(maxWidth: .infinity, minHeight: 48).background(Theme.trip).cornerRadius(12).padding(12)
                 }
@@ -155,7 +155,7 @@ struct TripHome: View {
             if store.trip != nil {
                 Menu {
                     Button("Cambiar por otra copia") { picking = true }
-                    Button("Quitar del iPod", role: .destructive) { removing = true }
+                    Button("Quitar de este aparato", role: .destructive) { removing = true }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("Opciones")
             }
@@ -163,7 +163,7 @@ struct TripHome: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.json]) { result in
             if case .success(let url) = result { error = store.open(url) }
         }
-        .confirmationDialog("¿Quitar el viaje de este iPod?", isPresented: $removing, titleVisibility: .visible) {
+        .confirmationDialog("¿Quitar el viaje de este aparato?", isPresented: $removing, titleVisibility: .visible) {
             Button("Quitar", role: .destructive) { error = store.remove() }
         } message: { Text("En LongRoam no se borra nada.") }
         .alert("Viaje", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -304,7 +304,7 @@ struct EmergencyCard: View {
                 line("Ambulancia", c.ambulancia)
                 line("Bomberos", c.bomberos)
                 if c.dudoso { Text("Las fuentes no coinciden: compruébalos al llegar.").font(.footnote).foregroundColor(Theme.video) }
-                Text("El iPod no puede llamar: usa un teléfono.").font(.caption).foregroundColor(Theme.soft)
+                if UIDevice.current.model != "iPhone" { Text("El iPod no puede llamar: usa un teléfono.").font(.caption).foregroundColor(Theme.soft) }
             } else {
                 Label("Emergencias", systemImage: "cross.case.fill").font(.headline).foregroundColor(.red)
                 Text("No sé en qué país está \(city). Apunta los teléfonos antes de salir.").font(.footnote)

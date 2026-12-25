@@ -70,8 +70,10 @@ struct Panel: Decodable {
         let errors: Int?
         var dias: [Day]
         var mejor: Best?
+        var old: Bool?          // no viene del PC: true = guardado de otra vez
 
         var state: String {
+            if old == true { return "Último dato" }
             if paused == true { return "En pausa" }
             if online != true { return "Apagado" }
             if running == true { return step.flatMap { $0.isEmpty ? nil : $0 } ?? "Trabajando" }
@@ -80,10 +82,11 @@ struct Panel: Decodable {
         /// Aviso cuando los totales no son de ahora. nil = al día.
         func oldNote(_ net: Net) -> String? {
             if net == .tt, let al = tt_al, let date = ISO8601DateFormatter().date(from: al) {
+                if old == true { return "Dato del \(dayName(String(al.prefix(10)), short: true)) a las \(al.dropFirst(11).prefix(5))" }
                 if online == true, Date().timeIntervalSince(date) < 3600 { return nil }
                 return "\(online == true ? "Dato" : "Canal apagado, dato") del \(dayName(String(al.prefix(10)), short: true)) a las \(al.dropFirst(11).prefix(5))"
             }
-            return online == true ? nil : "Canal apagado: último dato guardado"
+            return online == true || old == true ? nil : "Canal apagado: último dato guardado"
         }
         var hasData: Bool { dias.contains { $0.visitas != nil } }
     }
@@ -103,6 +106,19 @@ struct Panel: Decodable {
     var canales: [Channel]
     var videos: [Video]
     let proximos: [Video]
+
+    /// Datos guardados de otra vez, porque ahora no se llega al PC.
+    var old: Bool { canales.first?.old == true }
+    func aged() -> Panel {
+        var copy = self
+        for i in copy.canales.indices { copy.canales[i].old = true }
+        return copy
+    }
+    /// El día de los datos: «Hoy» solo si de verdad es hoy.
+    var dayTitle: String { hoy == isoNow("yyyy-MM-dd") ? "Hoy" : dayName(hoy, short: true) }
+    var isToday: Bool { hoy == isoNow("yyyy-MM-dd") }
+    /// Lo próximo que aún no ha salido, aunque los datos sean viejos.
+    var next: Video? { proximos.first { "\($0.dia) \($0.hora)" > isoNow("yyyy-MM-dd HH:mm") } }
 
     /// El mismo panel contando solo una red. La semana son los últimos 7 días, como en Clipazos.
     func only(_ net: Net) -> Panel {
@@ -143,6 +159,13 @@ private let decimal: NumberFormatter = {
 }()
 private func number(_ n: Int?) -> String { n.flatMap { decimal.string(from: NSNumber(value: $0)) } ?? "–" }
 
+private func isoNow(_ format: String, _ date: Date = Date()) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = format
+    return f.string(from: date)
+}
+
 private func dayName(_ iso: String, short: Bool = false) -> String {
     let read = DateFormatter()
     read.locale = Locale(identifier: "en_US_POSIX")
@@ -160,14 +183,36 @@ final class Studio: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var updated: Date?
 
+    /// El último panel que llegó. Se guarda aquí para poder verlo con el PC apagado.
+    private static let saved = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("clipazos.json")
+
+    init() {
+        guard let data = try? Data(contentsOf: Studio.saved), let last = try? JSONDecoder().decode(Panel.self, from: data) else { return }
+        panel = last.aged()
+        updated = (try? FileManager.default.attributesOfItem(atPath: Studio.saved.path))?[.modificationDate] as? Date
+    }
+
+    var status: String? {
+        guard let date = updated else { return nil }
+        let time = isoNow("HH:mm", date), day = isoNow("yyyy-MM-dd", date)
+        guard panel?.old == true else { return "Al día a las \(time)" }
+        return day == isoNow("yyyy-MM-dd") ? "Datos de hoy a las \(time)" : "Datos del \(dayName(day, short: true)) a las \(time)"
+    }
+
     func load() async {
         do {
-            panel = try await PC.get("/clipazos/panel")
+            let data = try await PC.data("/clipazos/panel")
+            panel = try JSONDecoder().decode(Panel.self, from: data)
             error = nil
+            try? FileManager.default.createDirectory(at: Studio.saved.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: Studio.saved, options: .atomic)
             updated = Date()
         } catch is CancellationError {
         } catch {
-            if (error as? URLError)?.code != .cancelled { self.error = error.localizedDescription }
+            if (error as? URLError)?.code != .cancelled {
+                self.error = error.localizedDescription
+                panel = panel?.aged()
+            }
         }
     }
 
@@ -213,7 +258,7 @@ struct DayBars: View {
             HStack {
                 Text(days.first.map { dayName($0, short: true) } ?? "")
                 Spacer()
-                Text("Hoy")
+                Text(days.last == isoNow("yyyy-MM-dd") ? "Hoy" : days.last.map { dayName($0, short: true) } ?? "")
             }
             .font(.caption2).foregroundColor(Theme.soft)
         }
@@ -310,7 +355,7 @@ struct ClipsHome: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Clipazos").font(.system(size: 30, weight: .bold))
-                        if let date = studio.updated { Text("Al día a las \(date, style: .time)").font(.caption).foregroundColor(Theme.soft) }
+                        if let status = studio.status { Text(status).font(.caption).foregroundColor(Theme.soft) }
                     }
                     Spacer()
                     round("arrow.clockwise", "Actualizar") { Task { await studio.load() } }
@@ -352,7 +397,7 @@ struct ClipsHome: View {
             Totals(panel: whole, net: net).panelCard()
         }
         VStack(alignment: .leading, spacing: 10) {
-            title("Hoy")
+            title(panel.dayTitle)
             TodayStrip(panel: panel)
         }
         VStack(alignment: .leading, spacing: 10) {
@@ -470,8 +515,8 @@ struct TodayStrip: View {
         let next = panel.proximos.filter { $0.dia == panel.hoy }
         if today.isEmpty && next.isEmpty {
             HStack {
-                Text("Hoy no ha salido ninguno.")
-                if let video = panel.proximos.first { Text("El próximo: \(dayName(video.dia, short: true)) a las \(video.hora).") }
+                Text(panel.isToday ? "Hoy no ha salido ninguno." : "Ese día no salió ninguno.")
+                if let video = panel.next { Text("El próximo: \(dayName(video.dia, short: true)) a las \(video.hora).") }
             }
             .font(.footnote).foregroundColor(Theme.soft).panelCard()
         } else {
@@ -499,7 +544,7 @@ struct VideoCard: View {
                         if out {
                             Text(number(video.visitas)).font(.title3.weight(.bold).monospacedDigit())
                             Text(video.visitas == nil ? "sin dato aún" : "visitas").font(.caption2)
-                        } else { Label("Sale a las \(video.hora)", systemImage: "clock").font(.caption2.weight(.semibold)) }
+                        } else { Label("\(panel.old ? "Previsto a las" : "Sale a las") \(video.hora)", systemImage: "clock").font(.caption2.weight(.semibold)) }
                     }
                     .foregroundColor(.white).padding(8)
                 }
@@ -614,7 +659,7 @@ struct ChannelView: View {
     }
 }
 
-/// Reloj para dejar el iPod cargando en la mesa: la hora, cada red y lo próximo que sale.
+/// Reloj para dejar el aparato cargando en la mesa: la hora, cada red y lo próximo que sale.
 struct DeskPanel: View {
     @ObservedObject var studio: Studio
     @Environment(\.dismiss) private var dismiss
@@ -637,16 +682,16 @@ struct DeskPanel: View {
                 Divider().padding(.vertical, 14)
                 row(.tt, panel.only(.tt).total(\.week_views), "visitas esta semana", panel.total(\.tt_followers), "seguidores")
                 Spacer(minLength: 16)
-                if let next = panel.proximos.first {
+                if let next = panel.next {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(next.dia == panel.hoy ? "Hoy a las \(next.hora)" : "\(dayName(next.dia, short: true)) a las \(next.hora)").font(.subheadline.weight(.semibold))
+                            Text(next.dia == isoNow("yyyy-MM-dd") ? "Hoy a las \(next.hora)" : "\(dayName(next.dia, short: true)) a las \(next.hora)").font(.subheadline.weight(.semibold))
                             Text(next.titulo).font(.footnote).foregroundColor(Theme.soft).lineLimit(1)
                         }
                     } icon: { Image(systemName: "calendar.badge.clock").foregroundColor(Theme.video) }
                 }
             }
-            if let error = studio.error { Text(error).font(.footnote).foregroundColor(Theme.video).padding(.top, 8) }
+            if studio.error != nil { Text(studio.status ?? studio.error ?? "").font(.footnote).foregroundColor(Theme.video).padding(.top, 8) }
         }
         .padding(.horizontal, 20).padding(.bottom, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).background(Color.black.ignoresSafeArea())

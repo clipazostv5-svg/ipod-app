@@ -31,7 +31,8 @@ struct IpodApp: App {
     @ViewBuilder private var root: some View {
         #if DEBUG
         if let screen = UserDefaults.standard.string(forKey: "pantalla") {
-            Preview(screen: screen).frame(width: 320, height: 548).clipped()
+            if UserDefaults.standard.bool(forKey: "completa") { Preview(screen: screen) }
+            else { Preview(screen: screen).frame(width: 320, height: 548).clipped() }
         } else { RootView() }
         #else
         RootView()
@@ -61,7 +62,7 @@ struct RootView: View {
         .onOpenURL { url in
             Task {
                 if url.pathExtension.lowercased() == "json" {
-                    notice = trips.open(url) ?? "Viaje guardado en el iPod."
+                    notice = trips.open(url) ?? "Viaje guardado."
                     tab = 2
                 } else {
                     let failed = await library.importFiles([url])
@@ -70,7 +71,7 @@ struct RootView: View {
                 }
             }
         }
-        .alert("Mi iPod", isPresented: Binding(get: { notice != nil || player.error != nil },
+        .alert("Base", isPresented: Binding(get: { notice != nil || player.error != nil },
                                               set: { if !$0 { notice = nil; player.error = nil } })) {
             Button("Vale", role: .cancel) {}
         } message: { Text(notice ?? player.error ?? "") }

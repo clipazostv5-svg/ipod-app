@@ -40,7 +40,7 @@ struct WheelView: View {
 
         var title: String {
             switch self {
-            case .root: return "Mi iPod"
+            case .root: return "Base"
             case .playing: return "Sonando"
             case .artists: return "Artistas"
             case .lists: return "Listas"

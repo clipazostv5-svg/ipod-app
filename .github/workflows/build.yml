@@ -59,6 +59,15 @@ jobs:
             xcrun simctl spawn "$ID" launchctl list | grep -q com.miipod.musica || { echo "La app se ha cerrado en $p"; exit 1; }
             xcrun simctl io "$ID" screenshot build/fotos/$p.png
           done
+          # Al tamaño real del iPhone, y con el PC apagado: tiene que enseñar lo último guardado.
+          abre() { xcrun simctl terminate "$ID" com.miipod.musica || true
+            xcrun simctl launch "$ID" com.miipod.musica -pantalla $1 -completa YES -viajeDemo demo.json -pcAddress 127.0.0.1:8020 -pcCode clave-de-prueba
+            sleep 6; xcrun simctl io "$ID" screenshot build/fotos/$2.png; }
+          for p in musica sonando rueda videos viaje; do abre $p "iphone-$p"; done
+          kill %1; sleep 1
+          test -s "$(xcrun simctl get_app_container "$ID" com.miipod.musica data)/Library/Application Support/clipazos.json" || { echo "No ha guardado Clipazos"; exit 1; }
+          abre videos iphone-apagado; abre mesa iphone-mesa-apagado
+          xcrun simctl spawn "$ID" launchctl list | grep -q com.miipod.musica || { echo "Se ha cerrado sin PC"; exit 1; }
           test -f "$DOC/Del PC.wav" || { echo "No ha llegado la cancion del PC"; ls "$DOC"; exit 1; }
           grep -q "Segunda" "$DOC/Del PC.lrc" || { echo "No ha llegado la letra del PC"; ls "$DOC"; exit 1; }
           test -f "$DOC/Cancion de prueba 1 2.m4a" || { echo "Ha pisado una cancion del iPod"; ls "$DOC"; exit 1; }
