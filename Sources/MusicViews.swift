@@ -481,27 +481,42 @@ struct MiniPlayer: View {
     }
 }
 
+/// La barra del tiempo. Solo enseña otra cosa mientras el dedo está encima; al soltar, siempre el tiempo real de la canción.
+/// No usa el Slider del sistema: al soltarlo se quedaba enganchado en un tiempo falso.
 struct Scrubber: View {
     @EnvironmentObject var player: Player
-    @State private var dragging: Double?
-    @State private var held = false
+    @GestureState private var finger: Double?     // de 0 a 1; se borra solo aunque el gesto se corte
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
             let total = max(player.duration, 1)
-            let position = min(dragging ?? player.time, total)
+            let position = min(finger.map { $0 * total } ?? player.time, total)
             VStack(spacing: 0) {
-                Slider(value: Binding(get: { position }, set: { if held { dragging = $0 } else { player.seek($0) } }), in: 0...total) { editing in
-                    held = editing   // el último valor puede llegar después de soltar: entonces salta directamente
-                    if !editing, let value = dragging { player.seek(value); dragging = nil }
+                GeometryReader { g in
+                    let width = max(g.size.width, 1), x = width * CGFloat(position / total)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.25)).frame(height: 5)
+                        Capsule().fill(Color.white).frame(width: x, height: 5)
+                        Circle().fill(Color.white).frame(width: 18, height: 18).scaleEffect(finger == nil ? 1 : 1.35)
+                            .offset(x: min(max(x - 9, 0), width - 18))
+                    }
+                    .frame(width: width, height: g.size.height)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .updating($finger) { value, state, _ in state = part(value.location.x, width) }
+                        .onEnded { player.seek(part($0.location.x, width) * player.duration) })
                 }
-                .accentColor(.white)
+                .frame(height: 44)
+                .accessibilityElement()
                 .accessibilityLabel("Posición").accessibilityValue(clock(position))
+                .accessibilityAdjustableAction { way in player.seek(player.time + (way == .increment ? 15 : -15)) }
                 HStack { Text(clock(position)); Spacer(); Text("-" + clock(total - position)) }
                     .font(.caption.monospacedDigit()).foregroundColor(Theme.soft)
             }
         }
     }
+
+    private func part(_ x: CGFloat, _ width: CGFloat) -> Double { Double(min(max(x / width, 0), 1)) }
 }
 
 /// La portada, muy desenfocada, de fondo.

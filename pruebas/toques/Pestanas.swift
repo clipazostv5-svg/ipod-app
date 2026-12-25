@@ -63,14 +63,17 @@ final class Pestanas: XCTestCase {
         let bar = app.descendants(matching: .any)["Barra de la canción"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
-        let slider = app.sliders["Posición"]
+        let slider = app.descendants(matching: .any)["Posición"].firstMatch
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
-        slider.adjust(toNormalizedSliderPosition: 0.6)
-        let dropped = slider.value as? String
-        sleep(3)
-        XCTAssertNotEqual(slider.value as? String, dropped, "La barra se queda enganchada")
-        slider.adjust(toNormalizedSliderPosition: 0.9)
-        XCTAssertTrue(app.buttons["Pausar"].firstMatch.waitForNonExistence(timeout: 9), "La canción no ha saltado: sigue sonando")
+        func at(_ x: CGFloat) -> XCUICoordinate { slider.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)) }
+        func now() -> Int { (slider.value as? String ?? "").split(separator: ":").compactMap { Int($0) }.reduce(0) { $0 * 60 + $1 } }
+        at(0.1).press(forDuration: 0.1, thenDragTo: at(0.6))
+        var seen = [now()]
+        for _ in 0..<4 { sleep(1); seen.append(now()) }
+        XCTAssertGreaterThan(seen[0], 10, "No ha adelantado: \(seen)")
+        XCTAssertGreaterThan(seen[4], seen[0], "La barra se queda enganchada: \(seen), sonando: \(app.buttons["Pausar"].exists)")
+        at(0.9).tap()
+        XCTAssertTrue(app.buttons["Pausar"].firstMatch.waitForNonExistence(timeout: 9), "La canción no ha saltado: sigue sonando en \(now())")
     }
 
     func testClipazosVuelveDesdeUnCanal() {
