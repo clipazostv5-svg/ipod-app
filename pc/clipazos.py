@@ -110,7 +110,7 @@ class Clipazos:
         for c in canales:
             for d in c["dias"]:
                 d.update({red: redes.get((c["id"], d["dia"], red)) for red in ("yt", "tt")})
-        return {"hoy": hoy.isoformat(), "canales": canales, "videos": videos, "proximos": proximos[::-1][:6]}
+        return {"hoy": hoy.isoformat(), "puerto": puerto, "canales": canales, "videos": videos, "proximos": proximos[::-1][:6]}
 
     # Las fotos se piden sin código: cada enlace lleva su propia firma.
     def _firma(self, ruta):

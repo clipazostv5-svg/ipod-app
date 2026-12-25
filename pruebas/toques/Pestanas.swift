@@ -57,11 +57,21 @@ final class Pestanas: XCTestCase {
 
     func testClipazosVuelveDesdeUnCanal() {
         tab("Clipazos").tap()
-        XCTAssertTrue(app.staticTexts["Canales"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Tus canales"].waitForExistence(timeout: 20))
         open(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Canal de prueba")).firstMatch)
         XCTAssertTrue(app.navigationBars["Canal de prueba"].waitForExistence(timeout: 5))
         tab("Clipazos").tap()
         XCTAssertTrue(app.navigationBars["Canal de prueba"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Canales"].exists)
+        XCTAssertTrue(app.staticTexts["Tus canales"].exists)
+    }
+
+    func testAprobarAbreClipazosYVuelve() {
+        tab("Clipazos").tap()
+        open(app.buttons["Ver y aprobar"].firstMatch)
+        XCTAssertTrue(app.staticTexts["Pantalla: #biblioteca/review"].waitForExistence(timeout: 40), "No abre lo que hay por aprobar")
+        app.buttons.matching(NSPredicate(format: "label IN %@", ["Done", "OK", "Listo", "Close", "Cerrar"])).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Tus canales"].waitForExistence(timeout: 10))
+        open(labelled("Todos los números"))
+        XCTAssertTrue(app.navigationBars["Todos los números"].waitForExistence(timeout: 5))
     }
 }

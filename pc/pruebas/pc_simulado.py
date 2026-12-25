@@ -46,9 +46,13 @@ class Falso(BaseHTTPRequestHandler):
             d = json.dumps(CANALES).encode()
         elif self.path.startswith("/api/hub/videos"):
             d = json.dumps(VIDEOS).encode()
+        elif self.path == "/":
+            d = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><h1>Clipazos de prueba</h1><p id=p></p><script>p.textContent='Pantalla: '+location.hash</script>".encode()
         else:
-            d = png(int(Path(self.path).stem))
+            d = png(int(Path(self.path).stem)) if self.path.startswith("/api/") else b""
         self.send_response(200)
+        if self.path == "/":
+            self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(d)))
         self.end_headers()
         self.wfile.write(d)
