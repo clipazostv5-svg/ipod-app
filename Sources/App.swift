@@ -126,9 +126,7 @@ struct Preview: View {
             case "rueda2": WheelView(openPlaying: true).onAppear { UserDefaults.standard.set("plata", forKey: "wheelFinish") }
             case "rueda3": WheelView(openPlaying: true).onAppear { UserDefaults.standard.set("grafito", forKey: "wheelFinish") }
             case "rueda4": WheelView().onAppear { UserDefaults.standard.set("grafito", forKey: "wheelFinish") }
-            case "mesa": DeskPreview()
-            case "totales": TotalsPreview()
-            case "numeros", "youtube", "tiktok": StatsPreview().onAppear { UserDefaults.standard.set(screen == "tiktok" ? "tt" : screen == "youtube" ? "yt" : "all", forKey: "clipsNet") }
+            case "numeros": StatsPreview()
             case "sonando": NowPlaying().onAppear { UserDefaults.standard.set(false, forKey: "showLyrics") }
             case "letra": NowPlaying().onAppear { UserDefaults.standard.set(true, forKey: "showLyrics") }
             case "carpeta": NavigationView { SongList(title: "Makina", songs: nil, folder: .makina) }.navigationViewStyle(.stack)
@@ -144,7 +142,7 @@ struct Preview: View {
             await library.rescan()
             for _ in 0..<20 where library.songs.isEmpty { try? await Task.sleep(nanoseconds: 200_000_000) }
             if screen == "traer" { await sync.run(library: library); return }
-            if !["videos", "viaje", "canal", "revisar", "numeros", "mesa", "youtube", "tiktok"].contains(screen), !library.songs.isEmpty { player.play(library.songs, at: 0) }
+            if !["videos", "viaje", "canal", "revisar", "numeros"].contains(screen), !library.songs.isEmpty { player.play(library.songs, at: 0) }
         }
     }
 }

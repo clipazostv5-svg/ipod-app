@@ -1,4 +1,5 @@
-import AVKit
+import AVFoundation
+import Combine
 import SwiftUI
 
 /// Ver los vídeos nuevos uno a uno y decidir. Las órdenes las cumple Clipazos en el PC.
@@ -10,15 +11,28 @@ final class Review: ObservableObject {
     @Published private(set) var approved: Panel.Pending?    // el último, por si hay que deshacer
     @Published private(set) var message: String?
     @Published var error: String?
+    @Published private(set) var broken = false
+    @Published private(set) var loading = false
+    @Published var paused = false { didSet { paused ? player.pause() : player.play() } }
     let player = AVPlayer()
+    private var watching: Set<AnyCancellable> = []
 
     init(_ videos: [Panel.Pending]) { queue = videos }
 
     var current: Panel.Pending? { queue.indices.contains(index) ? queue[index] : nil }
 
     func show() {
-        player.replaceCurrentItem(with: current.flatMap { PC.url($0.video) }.map(AVPlayerItem.init(url:)))
-        if current != nil { player.play() }
+        watching = []
+        broken = false; loading = false
+        let item = current.flatMap { PC.url($0.video) }.map(AVPlayerItem.init(url:))
+        player.replaceCurrentItem(with: item)
+        guard let item = item else { return }
+        item.publisher(for: \.status).receive(on: DispatchQueue.main).sink { [weak self] in self?.broken = $0 == .failed }.store(in: &watching)
+        player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.loading = $0 == .waitingToPlayAtSpecifiedRate }.store(in: &watching)
+        NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.player.seek(to: .zero); self?.player.play() }.store(in: &watching)   // en bucle, como en TikTok
+        paused = false
     }
 
     func skip() {
@@ -86,11 +100,7 @@ struct ReviewView: View {
     init(videos: [Panel.Pending]) { _review = StateObject(wrappedValue: Review(videos)) }
 
     var body: some View {
-        VStack(spacing: 14) {
-            header
-            if let video = review.current { page(video) } else { finished }
-        }
-        .padding(.horizontal, 16).padding(.bottom, 12)
+        Group { if let video = review.current { page(video) } else { finished.padding(.horizontal, 16).padding(.bottom, 12) } }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.ink.ignoresSafeArea())
         .foregroundColor(Theme.text)
@@ -112,40 +122,61 @@ struct ReviewView: View {
         } message: { Text(review.error ?? "") }
     }
 
-    private var header: some View {
-        HStack {
-            Text(review.current == nil ? "Por aprobar" : "\(review.index + 1) de \(review.queue.count)").font(.headline.monospacedDigit())
-            Spacer()
-            Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44).background(Theme.surface).clipShape(Circle()) }
-                .accessibilityLabel("Cerrar")
-        }
-        .padding(.top, 8)
-    }
-
+    /// El vídeo entero, sin recortar ni tapar, y debajo la decisión.
     private func page(_ video: Panel.Pending) -> some View {
-        VStack(spacing: 14) {
-            VideoPlayer(player: review.player)
-                .aspectRatio(9 / 16, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            VStack(spacing: 3) {
-                Text(video.titulo).font(.headline).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
-                Text(video.canal).font(.subheadline).foregroundColor(Theme.soft).lineLimit(1)
+        VStack(spacing: 0) {
+            screen
+                .overlay(alignment: .top) { header.padding(.horizontal, 16).padding(.top, 8) }
+                .overlay(alignment: .bottom) {
+                    VStack(alignment: .trailing, spacing: 12) {
+                        side("Luego", "Luego", "arrow.right") { review.skip() }
+                        side("Día", "Elegir día", "calendar") { date = Date().addingTimeInterval(86400); picking = true }
+                        side("Borrar", "Borrar", "trash") { deleting = true }
+                        banner
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing).padding(10)
+                }
+            VStack(alignment: .leading, spacing: 10) {
+                VideoBar(player: review.player)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(video.titulo).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
+                    Text(video.canal).font(.subheadline).foregroundColor(Theme.soft).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+                Button { Task { await review.approve() } } label: {
+                    Group { if review.busy { ProgressView().tint(Theme.ink) } else { Label("Aprobar", systemImage: "checkmark") } }
+                        .font(.title3.weight(.bold)).foregroundColor(Theme.ink).frame(maxWidth: .infinity, minHeight: 54)
+                        .background(Theme.music).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
             }
-            .accessibilityElement(children: .combine)
-            banner
-            Button { Task { await review.approve() } } label: {
-                Group { if review.busy { ProgressView().tint(Theme.ink) } else { Label("Aprobar", systemImage: "checkmark") } }
-                    .font(.title3.weight(.bold)).foregroundColor(Theme.ink).frame(maxWidth: .infinity, minHeight: 56)
-                    .background(Theme.music).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-            HStack(spacing: 10) {
-                small("Elegir día", "calendar") { date = Date().addingTimeInterval(86400); picking = true }
-                small("Luego", "arrow.right") { review.skip() }
-                small("Borrar", "trash") { deleting = true }
-            }
+            .padding(.horizontal, 16).padding(.bottom, 8)
         }
         .disabled(review.busy)
+    }
+
+    private var header: some View {
+        HStack {
+            Text("\(review.index + 1) de \(review.queue.count)").font(.subheadline.weight(.bold).monospacedDigit())
+                .padding(.horizontal, 14).frame(minHeight: 36).background(Theme.ink.opacity(0.7)).clipShape(Capsule())
+            Spacer()
+            Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44).background(Theme.ink.opacity(0.7)).clipShape(Circle()) }
+                .accessibilityLabel("Cerrar")
+        }
+    }
+
+    /// Al tocar el vídeo, se para o sigue.
+    private var screen: some View {
+        Button { review.paused.toggle() } label: {
+            ZStack {
+                VideoSurface(player: review.player)
+                if review.broken { Label("No se puede cargar este vídeo", systemImage: "wifi.exclamationmark").font(.subheadline).padding(20) }
+                else if review.paused { Image(systemName: "play.fill").font(.system(size: 34)).frame(width: 80, height: 80).background(Theme.ink.opacity(0.6)).clipShape(Circle()) }
+                else if review.loading { ProgressView().tint(.white) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(review.paused ? "Seguir el vídeo" : "Parar el vídeo")
     }
 
     /// Lo que acaba de pasar, con marcha atrás.
@@ -160,15 +191,15 @@ struct ReviewView: View {
         }
     }
 
-    private func small(_ text: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+    private func side(_ text: String, _ label: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.body.weight(.semibold)).frame(height: 20)
-                Text(text).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 48, height: 48).background(Theme.ink.opacity(0.7)).clipShape(Circle())
+                Text(text).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.ink.opacity(0.7)).clipShape(Capsule())
             }
-            .frame(maxWidth: .infinity, minHeight: 54).background(Theme.surface).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(width: 56)
         }
-        .accessibilityLabel(text)
+        .accessibilityLabel(label)
     }
 
     private var finished: some View {
@@ -208,6 +239,56 @@ struct ReviewView: View {
         .environment(\.locale, Locale(identifier: "es_ES"))
         .preferredColorScheme(.dark)
     }
+}
+
+/// El vídeo sin los mandos del sistema, que taparían los botones.
+struct VideoSurface: UIViewRepresentable {
+    let player: AVPlayer
+
+    final class Surface: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+    }
+
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface()
+        view.isUserInteractionEnabled = false
+        (view.layer as? AVPlayerLayer)?.player = player
+        return view
+    }
+
+    func updateUIView(_ view: Surface, context: Context) {}
+}
+
+/// Por dónde va el vídeo. Se arrastra para ir a otro punto.
+struct VideoBar: View {
+    let player: AVPlayer
+    @GestureState private var finger: Double?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            GeometryReader { g in
+                let width = max(g.size.width, 1)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.2)).frame(height: finger == nil ? 3 : 7)
+                    Capsule().fill(Color.white).frame(width: width * CGFloat(finger ?? done), height: finger == nil ? 3 : 7)
+                }
+                .frame(width: width, height: g.size.height)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .updating($finger) { value, state, _ in state = part(value.location.x, width) }
+                    .onEnded { player.seek(to: CMTime(seconds: part($0.location.x, width) * total, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) })
+            }
+        }
+        .frame(height: 28)
+        .accessibilityHidden(true)
+    }
+
+    private var total: Double {
+        let seconds = player.currentItem?.duration.seconds ?? 0
+        return seconds.isFinite ? seconds : 0
+    }
+    private var done: Double { total > 0 ? min(max(player.currentTime().seconds / total, 0), 1) : 0 }
+    private func part(_ x: CGFloat, _ width: CGFloat) -> Double { Double(min(max(x / width, 0), 1)) }
 }
 
 #if DEBUG

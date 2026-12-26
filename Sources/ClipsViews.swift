@@ -1,75 +1,23 @@
 import SwiftUI
 
-enum Net: String, CaseIterable, Identifiable {
-    case all, yt, tt
-    var id: String { rawValue }
-    var title: String { self == .all ? "Todo" : self == .yt ? "YouTube" : "TikTok" }
-    var icon: String { self == .tt ? "music.note" : "play.rectangle.fill" }
-}
-
-struct NetPicker: View {
-    @Binding var net: Net
-    var body: some View {
-        Picker("Red", selection: $net) { ForEach(Net.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
-    }
-}
-
-/// YouTube y TikTok, uno al lado del otro. Al tocar uno se ve solo esa red.
-struct NetTiles: View {
-    let panel: Panel
-    @Binding var net: Net
-
-    var body: some View {
-        HStack(spacing: 10) {
-            tile(.yt, panel.total(\.yt_subs), "suscriptores")
-            tile(.tt, panel.total(\.tt_followers), "seguidores")
-        }
-    }
-
-    private func tile(_ which: Net, _ fans: Int?, _ word: String) -> some View {
-        let views = panel.only(which).total(\.week_views)
-        return Button { net = which } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Label(which.title, systemImage: which.icon).font(.footnote.weight(.semibold))
-                Text(number(views)).font(.system(size: 26, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
-                Text(views == nil ? "sin visitas aún" : "visitas esta semana").font(.caption2).foregroundColor(Theme.soft)
-                Text("\(number(fans)) \(word)").font(.caption2).foregroundColor(Theme.soft).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .panelCard()
-        }
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-    }
-}
-
 struct Panel: Decodable {
     struct Day: Decodable, Identifiable {
         let dia: String
         var visitas: Int?       // nil = sin dato
-        var yt: Int? = nil
-        var tt: Int? = nil
         var id: String { dia }
     }
-    struct Best: Decodable { let titulo: String; let visitas: Int }
     struct Channel: Decodable, Identifiable {
         let id: String
         let name: String
         let online: Bool?
         let paused: Bool?
         let running: Bool?
-        let step: String?
         var week_views: Int?
         var prev_views: Int?
-        let week_videos: Int?
         let yt_subs: Int?
-        let yt_views: Int?
         let tt_followers: Int?
-        let tt_likes: Int?
-        let tt_al: String?      // cuándo leyó Clipazos los datos de TikTok
-        let review: Int?
-        let programados: Int?
         let errors: Int?
         var dias: [Day]
-        var mejor: Best?
         var old: Bool?          // no viene del PC: true = guardado de otra vez
 
         /// Cómo está, dicho para cualquiera.
@@ -79,15 +27,6 @@ struct Panel: Decodable {
             if online != true { return "Apagado en el PC" }
             return running == true ? "Haciendo un vídeo" : "En marcha"
         }
-        /// Aviso cuando los totales no son de ahora. nil = al día.
-        func oldNote(_ net: Net) -> String? {
-            if net == .tt, let al = tt_al, let date = ISO8601DateFormatter().date(from: al) {
-                if old == true { return "Dato del \(dayName(String(al.prefix(10)), short: true)) a las \(al.dropFirst(11).prefix(5))" }
-                if online == true, Date().timeIntervalSince(date) < 3600 { return nil }
-                return "\(online == true ? "Dato" : "Canal apagado, dato") del \(dayName(String(al.prefix(10)), short: true)) a las \(al.dropFirst(11).prefix(5))"
-            }
-            return online == true || old == true ? nil : "Canal apagado: último dato guardado"
-        }
         var hasData: Bool { dias.contains { $0.visitas != nil } }
     }
     struct Video: Decodable, Identifiable {
@@ -96,8 +35,6 @@ struct Panel: Decodable {
         let titulo: String
         let dia: String
         let hora: String
-        let yt: Int?
-        let tt: Int?
         var visitas: Int?
         let foto: String
         var key: String { cid + "/" + id }
@@ -125,24 +62,23 @@ struct Panel: Decodable {
         for i in copy.canales.indices { copy.canales[i].old = true }
         return copy
     }
-    var isToday: Bool { hoy == isoNow("yyyy-MM-dd") }
     /// Lo próximo que aún no ha salido, aunque los datos sean viejos.
     var next: Video? { proximos.first { "\($0.dia) \($0.hora)" > isoNow("yyyy-MM-dd HH:mm") } }
 
-    /// El mismo panel contando solo una red. La semana son los últimos 7 días, como en Clipazos.
-    func only(_ net: Net) -> Panel {
-        guard net != .all else { return self }
+    /// El mismo panel con solo los últimos 7 días en la gráfica, los mismos que suma el total.
+    var lastWeek: Panel {
         var copy = self
-        for i in copy.videos.indices { copy.videos[i].visitas = net == .yt ? videos[i].yt : videos[i].tt }
-        for i in copy.canales.indices {
-            for d in copy.canales[i].dias.indices { copy.canales[i].dias[d].visitas = net == .yt ? canales[i].dias[d].yt : canales[i].dias[d].tt }
-            let week = copy.canales[i].dias.suffix(7).compactMap(\.visitas)
-            copy.canales[i].week_views = week.isEmpty ? nil : week.reduce(0, +)
-            copy.canales[i].prev_views = nil
-            copy.canales[i].mejor = nil
-        }
+        for i in copy.canales.indices { copy.canales[i].dias = Array(copy.canales[i].dias.suffix(7)) }
         return copy
     }
+    /// «33 % más». Solo si todos los canales con visitas tienen también la semana anterior.
+    var change: String? {
+        guard canales.allSatisfy({ $0.week_views == nil || $0.prev_views != nil }),
+              let now = total(\.week_views), let before = total(\.prev_views), before > 0 else { return nil }
+        let percent = Int((Double(now - before) / Double(before) * 100).rounded())
+        return percent == 0 ? "igual que la anterior" : "un \(number(abs(percent))) % \(percent > 0 ? "más" : "menos") que la anterior"
+    }
+    func pending(_ cid: String) -> [Pending] { (pendientes ?? []).filter { $0.cid == cid } }
 
     /// Colores en orden fijo: cada canal conserva el suyo. Comprobados para daltonismo sobre el fondo de la app.
     private static let colors = [Color(red: 0.224, green: 0.529, blue: 0.898), Color(red: 0.851, green: 0.349, blue: 0.149),
@@ -234,7 +170,7 @@ final class Studio: ObservableObject {
     }
 }
 
-// MARK: Gráficas
+// MARK: Gráfica
 
 /// Barras por día, apiladas por canal. Al tocar un día se ve su detalle.
 struct DayBars: View {
@@ -285,41 +221,8 @@ struct DayBars: View {
                 panel.color(c.id).frame(height: max(2, (height - 8) * CGFloat(c.dias[i].visitas ?? 0) / CGFloat(top)))
             }
         }
-        .frame(maxWidth: 16)
+        .frame(maxWidth: 28)
         .clipShape(RoundedRectangle(cornerRadius: 3))
-    }
-}
-
-/// Vídeos ordenados por visitas, con su barra.
-struct Ranking: View {
-    let panel: Panel
-    let videos: [Panel.Video]
-
-    var body: some View {
-        let list = Array(videos.filter { $0.visitas != nil }.sorted { $0.visitas! > $1.visitas! }.prefix(6))
-        let top = CGFloat(max(1, list.first?.visitas ?? 1))
-        VStack(spacing: 12) {
-            if list.isEmpty { Text("Todavía no hay visitas que comparar.").font(.footnote).foregroundColor(Theme.soft).frame(maxWidth: .infinity, alignment: .leading) }
-            ForEach(list, id: \.key) { video in
-                HStack(spacing: 10) {
-                    Thumb(path: video.foto).frame(width: 34, height: 60).clipShape(RoundedRectangle(cornerRadius: 6))
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(video.titulo).font(.footnote).lineLimit(1)
-                            Spacer(minLength: 6)
-                            Text(number(video.visitas)).font(.footnote.weight(.bold).monospacedDigit())
-                        }
-                        GeometryReader { g in
-                            RoundedRectangle(cornerRadius: 3).fill(panel.color(video.cid))
-                                .frame(width: max(3, g.size.width * CGFloat(video.visitas ?? 0) / top))
-                        }
-                        .frame(height: 8)
-                        Text("\(panel.name(video.cid)) · \(dayName(video.dia, short: true))").font(.caption2).foregroundColor(Theme.soft).lineLimit(1)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
-        }
     }
 }
 
@@ -335,188 +238,9 @@ struct Thumb: View {
     }
 }
 
-struct Trend: View {
-    let now: Int?
-    let before: Int?
-    var body: some View {
-        if let now = now, let before = before, before > 0 {
-            let change = Int((Double(now - before) / Double(before) * 100).rounded())
-            Label("\(abs(change)) %", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
-                .font(.footnote.weight(.bold)).lineLimit(1).fixedSize().padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Color.white.opacity(0.1)).clipShape(Capsule())
-                .accessibilityLabel(change >= 0 ? "Sube un \(change) por ciento" : "Baja un \(-change) por ciento")
-        }
-    }
-}
-
-// MARK: Pantallas
-
-struct ClipsHome: View {
-    @StateObject private var studio = Studio()
-    @AppStorage("pcAddress") private var address = ""
-    @AppStorage("pcCode") private var code = ""
-    @State private var desk = false
-    @State private var review: [Panel.Pending]?
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Clipazos").font(.system(size: 30, weight: .bold))
-                        if let status = studio.status { Text(status).font(.caption).foregroundColor(Theme.soft) }
-                    }
-                    Spacer()
-                    round("arrow.clockwise", "Actualizar") { Task { await studio.load() } }
-                }
-                .padding(.top, 10)
-                if address.isEmpty || code.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Conecta con tu PC").font(.headline)
-                        PCFields().textFieldStyle(.roundedBorder).foregroundColor(Theme.video)
-                    }
-                    .panelCard()
-                } else {
-                    if let error = studio.error { Label(error, systemImage: "wifi.exclamationmark").font(.footnote).foregroundColor(Theme.video).panelCard() }
-                    if let panel = studio.panel { content(panel) }
-                    else if studio.error == nil { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
-                }
-            }
-            .padding(.horizontal, 14).padding(.bottom, 20)
-        }
-        .buttonStyle(Press())
-        .background(LinearGradient(colors: [Theme.video.opacity(0.14), Theme.ink], startPoint: .top, endPoint: .center).background(Theme.ink).ignoresSafeArea())
-        .navigationTitle("Clipazos").navigationBarHidden(true)
-        .task(id: address + code) { if PC.ready { await studio.follow() } }
-        .fullScreenCover(isPresented: $desk) { DeskPanel(studio: studio).preferredColorScheme(.dark).foregroundColor(Theme.text) }
-        .reviewing($review) { Task { await studio.load() } }
-    }
-
-    /// En orden de lo que uno se pregunta: qué me toca, cómo va, qué sale y cómo está cada canal.
-    @ViewBuilder private func content(_ panel: Panel) -> some View {
-        ReviewCard(videos: panel.pendientes ?? [], old: panel.old) { review = $0 }
-        WeekSummary(panel: panel)
-        let today = panel.videos.filter { $0.dia == panel.hoy }.sorted { $0.hora < $1.hora }
-        let later = panel.proximos.filter { $0.dia == panel.hoy }
-        section(panel.isToday ? "Hoy" : "El \(dayName(panel.hoy, short: true))") {
-            if today.isEmpty && later.isEmpty { Text("No sale ningún vídeo.").font(.subheadline).foregroundColor(Theme.soft) }
-            ForEach(today, id: \.key) { VideoRow(panel: panel, video: $0, kind: .out) }
-            ForEach(later, id: \.key) { VideoRow(panel: panel, video: $0, kind: .timed) }
-        }
-        let next = panel.proximos.filter { $0.dia != panel.hoy && $0.isAhead }.prefix(4), waiting = panel.cola ?? []
-        if !next.isEmpty || !waiting.isEmpty {
-            section("Próximamente") {
-                ForEach(next, id: \.key) { VideoRow(panel: panel, video: $0, kind: .timed) }
-                ForEach(waiting, id: \.key) { VideoRow(panel: panel, video: $0, kind: .waiting) }
-            }
-        }
-        section("Tus canales") {
-            let top = max(1, panel.canales.compactMap(\.week_views).max() ?? 1)
-            ForEach(panel.canales) { channel in
-                NavigationLink { ChannelView(whole: panel, id: channel.id) } label: { ChannelRow(panel: panel, channel: channel, top: top) }
-            }
-        }
-        section("Más") {
-            NavigationLink { StatsView(whole: panel) } label: { MoreRow(icon: "chart.bar.fill", title: "Todos los números") }
-            Button { desk = true } label: { MoreRow(icon: "clock.fill", title: "Reloj de mesa") }
-        }
-    }
-
-    private func section<Content: View>(_ name: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            title(name)
-            VStack(alignment: .leading, spacing: 18, content: content).panelCard()
-        }
-    }
-
-    private func title(_ text: String) -> some View { Text(text).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader) }
-
-    private func round(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).frame(width: 44, height: 44).background(Theme.surface).clipShape(Circle()) }.accessibilityLabel(label)
-    }
-}
-
 extension View {
     func panelCard() -> some View {
         padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.surface).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
-/// Lo acumulado desde que existe cada canal, canal por canal y con la suma debajo.
-struct Totals: View {
-    let panel: Panel
-    let net: Net
-
-    private var big: KeyPath<Panel.Channel, Int?> { net == .yt ? \.yt_views : \.tt_likes }
-    private var fans: KeyPath<Panel.Channel, Int?> { net == .yt ? \.yt_subs : \.tt_followers }
-
-    var body: some View {
-        let known = panel.canales.filter { $0[keyPath: big] != nil || $0[keyPath: fans] != nil }.sorted { ($0[keyPath: big] ?? 0) > ($1[keyPath: big] ?? 0) }
-        let top = CGFloat(max(1, known.compactMap { $0[keyPath: big] }.max() ?? 1))
-        VStack(alignment: .leading, spacing: 12) {
-            Text("\(net.title) desde el principio").font(.headline)
-            if known.isEmpty { Text("Clipazos aún no tiene datos de \(net.title).").font(.footnote).foregroundColor(Theme.soft) } else {
-                line(Text("Canal"), net == .yt ? "Visitas" : "Me gusta", net == .yt ? "Suscript." : "Seguid.").font(.caption).foregroundColor(Theme.soft)
-                ForEach(known) { c in
-                    VStack(alignment: .leading, spacing: 5) {
-                        line(Text(c.name), number(c[keyPath: big]), number(c[keyPath: fans])).font(.footnote.weight(.semibold))
-                        GeometryReader { g in
-                            RoundedRectangle(cornerRadius: 3).fill(panel.color(c.id)).frame(width: max(3, g.size.width * CGFloat(c[keyPath: big] ?? 0) / top))
-                        }
-                        .frame(height: 6).accessibilityHidden(true)
-                        if let note = c.oldNote(net) { Label(note, systemImage: "clock.arrow.circlepath").font(.caption2).foregroundColor(Theme.soft) }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                Color.white.opacity(0.15).frame(height: 1)
-                line(Text("Total"), number(panel.total(big)), number(panel.total(fans))).font(.footnote.weight(.bold))
-                Text("Clipazos lo consulta en \(net.title) cada 10 minutos, con el PC y el canal encendidos.").font(.caption2).foregroundColor(Theme.soft)
-            }
-        }
-    }
-
-    private func line(_ name: Text, _ a: String, _ b: String) -> some View {
-        HStack(spacing: 8) {
-            name.lineLimit(1).minimumScaleFactor(0.8)
-            Spacer(minLength: 0)
-            Text(a).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).frame(width: 62, alignment: .trailing)
-            Text(b).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).frame(width: 58, alignment: .trailing)
-        }
-    }
-}
-
-/// Total de la semana y gráfica de todos los canales.
-struct WeekCard: View {
-    let panel: Panel
-    var height: CGFloat = 120
-    var net = Net.all
-
-    var body: some View {
-        let known = panel.canales.filter(\.hasData)
-        // Solo se compara si todos los canales con visitas esta semana tienen también la anterior.
-        let comparable = panel.canales.allSatisfy { $0.week_views == nil || $0.prev_views != nil }
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(number(panel.total(\.week_views))).font(.system(size: 40, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
-                Text("visitas en\n7 días").font(.caption).foregroundColor(Theme.soft).fixedSize()
-                Spacer(minLength: 0)
-                if comparable { Trend(now: panel.total(\.week_views), before: panel.total(\.prev_views)) }
-            }
-            if known.isEmpty { Text(net == .tt ? "Clipazos aún no tiene visitas de TikTok de los últimos 14 días." : "Aún no hay visitas de los últimos 14 días.").font(.footnote).foregroundColor(Theme.soft) } else {
-                DayBars(panel: panel, channels: known, height: height)
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(known) { c in
-                        HStack(spacing: 6) {
-                            RoundedRectangle(cornerRadius: 2).fill(panel.color(c.id)).frame(width: 10, height: 10)
-                            Text(c.name).lineLimit(1)
-                            Spacer()
-                            Text(number(c.week_views)).monospacedDigit().foregroundColor(Theme.soft)
-                        }
-                        .font(.footnote).accessibilityElement(children: .combine)
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -542,25 +266,130 @@ extension Panel.Video {
     }
 }
 
-/// La semana en una cifra.
-struct WeekSummary: View {
-    let panel: Panel
+// MARK: Pantallas
+
+func toApprove(_ n: Int) -> String { n == 1 ? "1 vídeo por aprobar" : "\(n) vídeos por aprobar" }
+
+/// Una sola pantalla: tus canales, lo que te toca aprobar, cómo va la semana y lo próximo que sale.
+struct ClipsHome: View {
+    @StateObject private var studio = Studio()
+    @AppStorage("pcAddress") private var address = ""
+    @AppStorage("pcCode") private var code = ""
+    @State private var review: [Panel.Pending]?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(number(panel.total(\.week_views) ?? 0)).font(.system(size: 56, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
-            Text("visitas en los últimos 7 días").font(.headline)
-            if let change = change { Text(change).font(.subheadline).foregroundColor(Theme.soft) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Clipazos").font(.system(size: 30, weight: .bold))
+                        if let status = studio.status { Text(status).font(.caption).foregroundColor(Theme.soft) }
+                    }
+                    Spacer()
+                    Button { Task { await studio.load() } } label: { Image(systemName: "arrow.clockwise").frame(width: 44, height: 44).background(Theme.surface).clipShape(Circle()) }
+                        .accessibilityLabel("Actualizar")
+                }
+                .padding(.top, 10)
+                if address.isEmpty || code.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Conecta con tu PC").font(.headline)
+                        PCFields().textFieldStyle(.roundedBorder).foregroundColor(Theme.video)
+                    }
+                    .panelCard()
+                } else {
+                    if let error = studio.error { Label(error, systemImage: "wifi.exclamationmark").font(.footnote).foregroundColor(Theme.video).panelCard() }
+                    if let panel = studio.panel { content(panel) }
+                    else if studio.error == nil { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
+                }
+            }
+            .padding(.horizontal, 16).padding(.bottom, 20)
         }
-        .accessibilityElement(children: .combine)
+        .buttonStyle(Press())
+        .inkBackground()
+        .navigationTitle("Clipazos").navigationBarHidden(true)
+        .task(id: address + code) { if PC.ready { await studio.follow() } }
+        .reviewing($review) { Task { await studio.load() } }
     }
 
-    /// Solo si todos los canales con visitas tienen también la semana anterior.
-    private var change: String? {
-        guard panel.canales.allSatisfy({ $0.week_views == nil || $0.prev_views != nil }),
-              let now = panel.total(\.week_views), let before = panel.total(\.prev_views), before > 0 else { return nil }
-        let percent = Int((Double(now - before) / Double(before) * 100).rounded())
-        return percent == 0 ? "Igual que la semana anterior" : "Un \(number(abs(percent))) % \(percent > 0 ? "más" : "menos") que la semana anterior"
+    @ViewBuilder private func content(_ panel: Panel) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(panel.canales) { channel in
+                    NavigationLink { ChannelView(studio: studio, id: channel.id) } label: { ChannelCircle(panel: panel, channel: channel) }
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+        }
+        .padding(.horizontal, -16)
+        ReviewCard(videos: panel.pendientes ?? [], old: panel.old) { review = $0 }
+        VStack(spacing: 14) {
+            NavigationLink { StatsView(panel: panel) } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(number(panel.total(\.week_views) ?? 0)) visitas").font(.title2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
+                        Text("esta semana" + (panel.change.map { ", \($0)" } ?? "")).font(.subheadline).foregroundColor(Theme.soft)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundColor(Theme.soft).accessibilityHidden(true)
+                }
+                .contentShape(Rectangle()).accessibilityElement(children: .combine)
+            }
+            Color.white.opacity(0.1).frame(height: 1)
+            next(panel)
+        }
+        .panelCard()
+    }
+
+    @ViewBuilder private func next(_ panel: Panel) -> some View {
+        let waiting = panel.cola?.count ?? 0
+        if let video = panel.next {
+            HStack(spacing: 12) {
+                Thumb(path: video.foto).frame(width: 36, height: 54).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Próximo: \(video.moment)").font(.subheadline.weight(.semibold))
+                    Text("\(video.titulo) · \(panel.name(video.cid))").font(.footnote).foregroundColor(Theme.soft).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Text(waiting == 0 ? "No hay ningún vídeo programado." : waiting == 1 ? "1 vídeo aprobado, sale en cuanto haya hueco." : "\(waiting) vídeos aprobados, salen en cuanto haya hueco.")
+                .font(.subheadline).foregroundColor(Theme.soft).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct Avatar: View {
+    let name: String
+    let color: Color
+    let size: CGFloat
+    var body: some View {
+        Text(name.prefix(1).uppercased()).font(.system(size: size * 0.4, weight: .bold)).foregroundColor(.white)
+            .frame(width: size, height: size).background(color).clipShape(Circle()).accessibilityHidden(true)
+    }
+}
+
+/// Un canal, como las historias: el aro y el número dicen que hay algo por aprobar.
+struct ChannelCircle: View {
+    let panel: Panel
+    let channel: Panel.Channel
+
+    var body: some View {
+        let waiting = panel.pending(channel.id).count, failed = (channel.errors ?? 0) > 0
+        VStack(spacing: 6) {
+            Avatar(name: channel.name, color: panel.color(channel.id), size: 50).padding(6)
+                .overlay(Circle().strokeBorder(waiting > 0 ? Theme.video : Color.white.opacity(0.15), lineWidth: 3))
+                .overlay(alignment: .bottomTrailing) { if waiting > 0 { badge(Text("\(waiting)")) } }
+                .overlay(alignment: .topTrailing) { if failed { badge(Text(Image(systemName: "exclamationmark"))) } }
+            Text(channel.name).font(.caption).lineLimit(2).multilineTextAlignment(.center)
+        }
+        .frame(width: 68)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(channel.name + (waiting > 0 ? ", \(toApprove(waiting))" : "") + (failed ? ", con fallos" : ""))
+    }
+
+    private func badge(_ text: Text) -> some View {
+        text.font(.caption.weight(.bold)).foregroundColor(Theme.ink).padding(.horizontal, 5).frame(minWidth: 22, minHeight: 22).background(Theme.video).clipShape(Capsule())
     }
 }
 
@@ -571,264 +400,132 @@ struct ReviewCard: View {
     let open: ([Panel.Pending]) -> Void
 
     var body: some View {
-        if !videos.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    ForEach(videos.prefix(4)) { video in
-                        Color.clear.aspectRatio(9 / 14, contentMode: .fit).overlay(Thumb(path: video.foto)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        if let first = videos.first {
+            Button { open(videos) } label: {
+                Thumb(path: first.foto).frame(height: 280)
+                    .overlay(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(toApprove(videos.count)).font(.title3.weight(.bold))
+                            if old { Text("Enciende el PC para verlos.").font(.subheadline) } else {
+                                Label("Ver y aprobar", systemImage: "play.fill").font(.headline).foregroundColor(Theme.ink).frame(maxWidth: .infinity, minHeight: 50)
+                                    .background(Theme.video).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                        }
+                        .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Theme.ink.opacity(0.85))
                     }
-                    ForEach(0..<max(0, 4 - videos.count), id: \.self) { _ in Color.clear.aspectRatio(9 / 14, contentMode: .fit) }
-                }
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(videos.count == 1 ? "1 vídeo por aprobar" : "\(videos.count) vídeos por aprobar").font(.title3.weight(.bold))
-                    Text(old ? "Enciende el PC para verlos." : "No se publican hasta que digas que sí.").font(.subheadline).foregroundColor(Theme.soft)
-                }
-                if !old {
-                    Button { open(videos) } label: {
-                        Label("Ver y aprobar", systemImage: "play.fill").font(.headline).foregroundColor(Theme.ink).frame(maxWidth: .infinity, minHeight: 50)
-                            .background(Theme.video).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                }
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .contentShape(Rectangle())
             }
-            .panelCard()
+            .disabled(old)
+            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+            .accessibilityLabel(toApprove(videos.count) + (old ? ". Enciende el PC para verlos." : ". Ver y aprobar"))
+        } else {
+            VStack(spacing: 4) {
+                Text("Todo al día").font(.title3.weight(.bold))
+                Text("No tienes nada que aprobar.").font(.subheadline).foregroundColor(Theme.soft)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 18).panelCard()
         }
     }
 }
 
-struct VideoRow: View {
-    enum Kind { case out, timed, waiting }
-    let panel: Panel
-    let video: Panel.Video
-    let kind: Kind
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Thumb(path: video.foto).frame(width: 44, height: 66).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(video.titulo).font(.subheadline.weight(.semibold)).lineLimit(2)
-                Text(panel.name(video.cid)).font(.footnote).foregroundColor(Theme.soft).lineLimit(1)
-                Label(status, systemImage: kind == .out ? "checkmark.circle.fill" : "clock").font(.footnote).foregroundColor(kind == .out ? Theme.music : Theme.video)
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var status: String {
-        switch kind {
-        case .waiting: return "Aprobado, sale en cuanto haya hueco"
-        case .timed: return video.isAhead ? video.moment : "Tenía que salir a las \(video.hora)"
-        case .out:
-            guard let n = video.visitas else { return "Publicado a las \(video.hora)" }
-            return n == 1 ? "Publicado · 1 visita" : "Publicado · \(number(n)) visitas"
-        }
-    }
-}
-
-struct ChannelRow: View {
-    let panel: Panel
-    let channel: Panel.Channel
-    let top: Int
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                Text(channel.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Spacer(minLength: 0)
-                Text(number(channel.week_views ?? 0)).font(.subheadline.weight(.bold).monospacedDigit())
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundColor(Theme.soft).accessibilityHidden(true)
-            }
-            GeometryReader { g in
-                Capsule().fill(Color.white.opacity(0.08))
-                Capsule().fill(panel.color(channel.id)).frame(width: (channel.week_views ?? 0) > 0 ? max(6, g.size.width * CGFloat(channel.week_views ?? 0) / CGFloat(top)) : 0)
-            }
-            .frame(height: 6).accessibilityHidden(true)
-            HStack(spacing: 6) {
-                Text(channel.plainState).foregroundColor(Theme.soft).lineLimit(1)
-                if let n = channel.errors, n > 0 { Label(n == 1 ? "1 fallo hoy" : "\(n) fallos hoy", systemImage: "exclamationmark.triangle.fill").foregroundColor(Theme.video) }
-            }
-            .font(.footnote)
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct MoreRow: View {
-    let icon: String
-    let title: String
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).foregroundColor(Theme.video).frame(width: 26).accessibilityHidden(true)
-            Text(title).font(.subheadline.weight(.semibold))
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundColor(Theme.soft).accessibilityHidden(true)
-        }
-        .frame(minHeight: 28).contentShape(Rectangle()).accessibilityElement(children: .combine)
-    }
-}
-
-/// El detalle, para quien quiera más que el resumen.
+/// La semana: el total, cada día y cada canal.
 struct StatsView: View {
-    let whole: Panel
-    @AppStorage("clipsNet") private var net = Net.all
+    let panel: Panel
 
     var body: some View {
-        let panel = whole.only(net)
+        let week = panel.lastWeek, known = week.canales.filter(\.hasData)
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                NetPicker(net: $net)
-                WeekCard(panel: panel, net: net).panelCard()
-                if net == .all {
-                    VStack(alignment: .leading, spacing: 8) {
-                        NetTiles(panel: whole, net: $net)
-                        Text("Suma de todos los canales. Toca una red para verla canal por canal.").font(.footnote).foregroundColor(Theme.soft)
-                    }
-                } else { Totals(panel: whole, net: net).panelCard() }
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Los más vistos en 14 días").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
-                    Ranking(panel: panel, videos: panel.videos).panelCard()
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(number(panel.total(\.week_views) ?? 0)).font(.system(size: 48, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
+                    Text("visitas esta semana").font(.headline)
+                    if let change = panel.change { Text(change.prefix(1).uppercased() + change.dropFirst()).font(.subheadline).foregroundColor(Theme.soft) }
                 }
-            }
-            .padding(14)
-        }
-        .buttonStyle(Press())
-        .inkBackground()
-        .navigationTitle("Todos los números").navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct ChannelView: View {
-    let whole: Panel
-    let id: String
-    @State private var net = Net.all
-    @State private var review: [Panel.Pending]?
-    private var panel: Panel { whole.only(net) }
-    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-
-    var body: some View {
-        if let channel = panel.canales.first(where: { $0.id == id }) { page(channel) }
-    }
-
-    private func page(_ channel: Panel.Channel) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(channel.plainState).font(.subheadline).foregroundColor(Theme.soft)
-                ReviewCard(videos: (whole.pendientes ?? []).filter { $0.cid == id }, old: whole.old) { review = $0 }.buttonStyle(Press())
-                NetPicker(net: $net)
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(number(channel.week_views)).font(.system(size: 40, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
-                        Text("visitas en\n7 días").font(.caption).foregroundColor(Theme.soft).fixedSize()
-                        Spacer(minLength: 0)
-                        Trend(now: channel.week_views, before: channel.prev_views)
+                .accessibilityElement(children: .combine)
+                if known.isEmpty { Text("Aún no hay visitas de los últimos 7 días.").font(.subheadline).foregroundColor(Theme.soft) } else {
+                    DayBars(panel: week, channels: known, height: 170)
+                }
+                VStack(spacing: 16) {
+                    ForEach(panel.canales) { c in
+                        HStack(spacing: 12) {
+                            Circle().fill(panel.color(c.id)).frame(width: 14, height: 14)
+                            Text(c.name).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(number(c.week_views)).fontWeight(.bold).monospacedDigit()
+                        }
+                        .accessibilityElement(children: .combine)
                     }
-                    if channel.hasData { DayBars(panel: panel, channels: [channel], height: 110) }
-                    else { Text(net == .tt ? "Clipazos aún no tiene visitas de TikTok de este canal." : "Sin visitas en los últimos 14 días.").font(.footnote).foregroundColor(Theme.soft) }
                 }
                 .panelCard()
-                LazyVGrid(columns: columns, spacing: 10) {
-                    if net != .tt { tile(number(channel.yt_subs), "suscriptores YouTube") }
-                    if net != .yt { tile(number(channel.tt_followers), "seguidores TikTok") }
-                    if net == .yt { tile(number(channel.yt_views), "visitas en total") }
-                    if net == .tt { tile(number(channel.tt_likes), "me gusta en total") }
-                    tile(number(channel.week_videos), "vídeos en 7 días")
-                    tile(number(channel.programados), "vídeos programados")
-                }
-                if let best = channel.mejor {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("El mejor del mes", systemImage: "trophy.fill").font(.caption.weight(.semibold)).foregroundColor(Theme.video)
-                        Text(best.titulo).font(.subheadline.weight(.semibold))
-                        Text("\(number(best.visitas)) visitas").font(.footnote).foregroundColor(Theme.soft)
-                    }
-                    .panelCard()
-                }
-                Text("Sus vídeos de 14 días").font(.title3.weight(.bold))
-                Ranking(panel: panel, videos: panel.videos.filter { $0.cid == channel.id }).panelCard()
             }
-            .padding(14)
+            .padding(16)
+        }
+        .inkBackground()
+        .navigationTitle("La semana").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Un canal como un perfil: tres cifras y sus vídeos en cuadrícula.
+struct ChannelView: View {
+    @ObservedObject var studio: Studio
+    let id: String
+    @State private var review: [Panel.Pending]?
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+
+    var body: some View {
+        if let panel = studio.panel, let channel = panel.canales.first(where: { $0.id == id }) { page(panel, channel) }
+    }
+
+    private func page(_ panel: Panel, _ channel: Panel.Channel) -> some View {
+        let videos = panel.videos.filter { $0.cid == id }.sorted { ($0.dia, $0.hora) > ($1.dia, $1.hora) }
+        let waiting = panel.pending(id)
+        return ScrollView {
+            VStack(spacing: 18) {
+                VStack(spacing: 6) {
+                    Avatar(name: channel.name, color: panel.color(id), size: 84)
+                    Text(channel.plainState).font(.subheadline).foregroundColor(Theme.soft)
+                    if let n = channel.errors, n > 0 { Label(n == 1 ? "1 fallo hoy" : "\(n) fallos hoy", systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundColor(Theme.video) }
+                }
+                HStack(alignment: .top, spacing: 8) {
+                    figure(channel.week_views, "visitas (7 días)")
+                    figure(channel.yt_subs, "en YouTube")
+                    figure(channel.tt_followers, "en TikTok")
+                }
+                .padding(.horizontal, 16)
+                if !waiting.isEmpty && !panel.old {
+                    Button { review = waiting } label: {
+                        Text(waiting.count == 1 ? "Ver y aprobar 1 vídeo" : "Ver y aprobar \(waiting.count) vídeos").font(.headline).foregroundColor(Theme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 50).background(Theme.video).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(Press()).padding(.horizontal, 16)
+                }
+                if videos.isEmpty { Text("Sin vídeos en los últimos 14 días.").font(.subheadline).foregroundColor(Theme.soft).padding(.top, 20) }
+                LazyVGrid(columns: columns, spacing: 2) {
+                    ForEach(videos, id: \.key) { video in
+                        Color.clear.aspectRatio(3 / 4, contentMode: .fit).overlay(Thumb(path: video.foto)).clipped()
+                            .overlay(alignment: .bottomLeading) {
+                                Label(number(video.visitas), systemImage: "play.fill").font(.caption.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(Theme.ink.opacity(0.7)).clipShape(Capsule()).padding(6)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(video.titulo), \(video.visitas.map { "\($0) visitas" } ?? "sin visitas aún")")
+                    }
+                }
+            }
+            .padding(.vertical, 16)
         }
         .inkBackground()
         .navigationTitle(channel.name).navigationBarTitleDisplayMode(.inline)
-        .reviewing($review) {}
+        .reviewing($review) { Task { await studio.load() } }
     }
 
-    private func tile(_ value: String, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.title2.weight(.bold))
-            Text(label).font(.caption).foregroundColor(Theme.soft).lineLimit(1).minimumScaleFactor(0.8)
+    private func figure(_ value: Int?, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(number(value)).font(.title3.weight(.bold))
+            Text(label).font(.caption).foregroundColor(Theme.soft)
         }
-        .panelCard().accessibilityElement(children: .combine)
-    }
-}
-
-/// Reloj para dejar el aparato cargando en la mesa: la hora, cada red y lo próximo que sale.
-struct DeskPanel: View {
-    @ObservedObject var studio: Studio
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.accessibilityLabel("Cerrar")
-            }
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(context.date, style: .time).font(.system(size: 84, weight: .thin, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
-                    Text(dayName(DeskPanel.iso.string(from: context.date))).font(.title3).foregroundColor(Theme.soft)
-                }
-            }
-            Spacer(minLength: 16)
-            if let panel = studio.panel {
-                row(.yt, panel.only(.yt).total(\.week_views), "visitas esta semana", panel.total(\.yt_subs), "suscriptores")
-                Divider().padding(.vertical, 14)
-                row(.tt, panel.only(.tt).total(\.week_views), "visitas esta semana", panel.total(\.tt_followers), "seguidores")
-                Spacer(minLength: 16)
-                if let next = panel.next {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(next.dia == isoNow("yyyy-MM-dd") ? "Hoy a las \(next.hora)" : "\(dayName(next.dia, short: true)) a las \(next.hora)").font(.subheadline.weight(.semibold))
-                            Text(next.titulo).font(.footnote).foregroundColor(Theme.soft).lineLimit(1)
-                        }
-                    } icon: { Image(systemName: "calendar.badge.clock").foregroundColor(Theme.video) }
-                }
-            }
-            if studio.error != nil { Text(studio.status ?? studio.error ?? "").font(.footnote).foregroundColor(Theme.video).padding(.top, 8) }
-        }
-        .padding(.horizontal, 20).padding(.bottom, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).background(Color.black.ignoresSafeArea())
-        .task { await studio.follow() }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-    }
-
-    private static let iso: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
-
-    private func row(_ net: Net, _ views: Int?, _ word: String, _ fans: Int?, _ fansWord: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(net.title, systemImage: net.icon).font(.footnote.weight(.semibold)).foregroundColor(Theme.soft)
-            HStack(alignment: .firstTextBaseline) {
-                big(views, word)
-                Spacer()
-                big(fans, fansWord)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func big(_ value: Int?, _ word: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(number(value)).font(.system(size: 34, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
-            Text(word).font(.caption).foregroundColor(Theme.soft)
-        }
-        .frame(minWidth: 110, alignment: .leading)
+        .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity).accessibilityElement(children: .combine)
     }
 }
 
@@ -836,32 +533,14 @@ struct DeskPanel: View {
 struct StatsPreview: View {
     @StateObject private var studio = Studio()
     var body: some View {
-        NavigationView { if let panel = studio.panel { StatsView(whole: panel) } }.navigationViewStyle(.stack).task { await studio.load() }
+        NavigationView { if let panel = studio.panel { StatsView(panel: panel) } }.navigationViewStyle(.stack).task { await studio.load() }
     }
-}
-
-struct TotalsPreview: View {
-    @StateObject private var studio = Studio()
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                if let panel = studio.panel { Totals(panel: panel, net: .tt).panelCard(); Totals(panel: panel, net: .yt).panelCard(); NetTiles(panel: panel, net: .constant(.all)) }
-            }
-            .padding(14)
-        }
-        .inkBackground().task { await studio.load() }
-    }
-}
-
-struct DeskPreview: View {
-    @StateObject private var studio = Studio()
-    var body: some View { DeskPanel(studio: studio) }
 }
 
 struct ChannelPreview: View {
     @StateObject private var studio = Studio()
     var body: some View {
-        NavigationView { if let panel = studio.panel { ChannelView(whole: panel, id: panel.canales[0].id) } }.navigationViewStyle(.stack).task { await studio.load() }
+        NavigationView { if let first = studio.panel?.canales.first { ChannelView(studio: studio, id: first.id) } }.navigationViewStyle(.stack).task { await studio.load() }
     }
 }
 #endif

@@ -52,7 +52,7 @@ jobs:
           python3 pc/pruebas/viaje_demo.py "$DOC/demo.json"
           python3 pc/pruebas/pc_simulado.py > build/fotos/pc.txt 2>&1 &
           sleep 2
-          for p in musica carpeta rueda rueda2 rueda3 rueda4 sonando letra videos numeros youtube tiktok totales mesa canal revisar viaje traer; do
+          for p in musica carpeta rueda rueda2 rueda3 rueda4 sonando letra videos numeros canal revisar viaje traer; do
             xcrun simctl terminate "$ID" com.miipod.musica || true
             xcrun simctl launch "$ID" com.miipod.musica -pantalla $p -viajeDemo demo.json -pcAddress 127.0.0.1:8020 -pcCode clave-de-prueba
             sleep 6
@@ -66,7 +66,7 @@ jobs:
           for p in musica sonando rueda videos revisar numeros canal viaje; do abre $p "iphone-$p"; done
           kill %1; sleep 1
           test -s "$(xcrun simctl get_app_container "$ID" com.miipod.musica data)/Library/Application Support/clipazos.json" || { echo "No ha guardado Clipazos"; exit 1; }
-          abre videos iphone-apagado; abre mesa iphone-mesa-apagado
+          abre videos iphone-apagado
           xcrun simctl spawn "$ID" launchctl list | grep -q com.miipod.musica || { echo "Se ha cerrado sin PC"; exit 1; }
           test -f "$DOC/Del PC.wav" || { echo "No ha llegado la cancion del PC"; ls "$DOC"; exit 1; }
           grep -q "Segunda" "$DOC/Del PC.lrc" || { echo "No ha llegado la letra del PC"; ls "$DOC"; exit 1; }

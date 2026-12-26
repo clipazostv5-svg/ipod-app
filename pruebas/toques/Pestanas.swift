@@ -78,12 +78,12 @@ final class Pestanas: XCTestCase {
 
     func testClipazosVuelveDesdeUnCanal() {
         tab("Clipazos").tap()
-        XCTAssertTrue(app.staticTexts["Tus canales"].waitForExistence(timeout: 20))
-        open(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Canal de prueba")).firstMatch)
+        let channel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Canal de prueba")).firstMatch
+        open(channel)
         XCTAssertTrue(app.navigationBars["Canal de prueba"].waitForExistence(timeout: 5))
         tab("Clipazos").tap()
         XCTAssertTrue(app.navigationBars["Canal de prueba"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Tus canales"].exists)
+        XCTAssertTrue(channel.waitForExistence(timeout: 5))
     }
 
     /// El recorrido entero: aprobar, deshacer, dejar para luego, elegir día, borrar y terminar.
@@ -113,8 +113,8 @@ final class Pestanas: XCTestCase {
         app.buttons["Luego"].tap()
         XCTAssertTrue(app.staticTexts["Has llegado al final"].waitForExistence(timeout: 5))
         app.buttons["Terminar"].tap()
-        XCTAssertTrue(app.staticTexts["2 vídeos por aprobar"].waitForExistence(timeout: 15), "El inicio no se pone al día")
-        open(labelled("Todos los números"))
-        XCTAssertTrue(app.navigationBars["Todos los números"].waitForExistence(timeout: 5))
+        XCTAssertTrue(labelled("2 vídeos por aprobar").waitForExistence(timeout: 15), "El inicio no se pone al día")
+        open(labelled("esta semana"))
+        XCTAssertTrue(app.navigationBars["La semana"].waitForExistence(timeout: 5))
     }
 }
