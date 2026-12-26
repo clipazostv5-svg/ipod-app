@@ -8,8 +8,8 @@ permissions:
   contents: read
 jobs:
   ipa:
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Probar carpetas y letras
@@ -30,8 +30,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: MiIpod, path: build/MiIpod.ipa, retention-days: 14 }
   capturas:
-    runs-on: macos-latest
-    timeout-minutes: 15
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && mkdir -p build/fotos && xcodegen generate
@@ -75,8 +75,8 @@ jobs:
         if: always()
         with: { name: capturas, path: build/fotos, retention-days: 7 }
   toques:
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && mkdir -p build && xcodegen generate
