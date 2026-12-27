@@ -157,9 +157,9 @@ struct ReviewView: View {
     private var header: some View {
         HStack {
             Text("\(review.index + 1) de \(review.queue.count)").font(.subheadline.weight(.bold).monospacedDigit())
-                .padding(.horizontal, 14).frame(minHeight: 36).background(Theme.ink.opacity(0.7)).clipShape(Capsule())
+                .padding(.horizontal, 14).frame(minHeight: 36).background(Theme.surface.opacity(0.92)).clipShape(Capsule())
             Spacer()
-            Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44).background(Theme.ink.opacity(0.7)).clipShape(Circle()) }
+            Button { dismiss() } label: { Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44).background(Theme.surface.opacity(0.92)).clipShape(Circle()).overlay(Circle().strokeBorder(Color.white.opacity(0.18))) }
                 .accessibilityLabel("Cerrar")
         }
     }
@@ -194,8 +194,8 @@ struct ReviewView: View {
     private func side(_ text: String, _ label: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 48, height: 48).background(Theme.ink.opacity(0.7)).clipShape(Circle())
-                Text(text).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.ink.opacity(0.7)).clipShape(Capsule())
+                Image(systemName: icon).font(.body.weight(.semibold)).frame(width: 48, height: 48).background(Theme.surface.opacity(0.92)).clipShape(Circle()).overlay(Circle().strokeBorder(Color.white.opacity(0.18)))
+                Text(text).font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.surface.opacity(0.92)).clipShape(Capsule())
             }
             .frame(width: 56)
         }

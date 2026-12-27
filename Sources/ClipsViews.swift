@@ -402,7 +402,7 @@ struct ReviewCard: View {
     var body: some View {
         if let first = videos.first {
             Button { open(videos) } label: {
-                Thumb(path: first.foto).frame(height: 280)
+                Thumb(path: first.foto).frame(height: 236)
                     .overlay(alignment: .bottom) {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(toApprove(videos.count)).font(.title3.weight(.bold))
